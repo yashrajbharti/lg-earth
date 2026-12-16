@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LG Web — N-Screen Panoramic Rig Simulator</title>
+    <meta name="theme-color" content="#0e1012" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=3" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png?v=3" />
+    <link rel="shortcut icon" href="/favicon.ico?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles/rig.css" />
+  </head>
+  <body>
+    <input type="file" id="rig-kml-input" accept=".kml,.kmz,.geojson,.json" multiple hidden />
+
+    <div class="rig-shell">
+      <header class="rig-bar">
+        <div class="rig-group">
+          <div class="rig-brand">
+            <span class="rig-logo" aria-hidden="true">
+              <img src="/lgweb-logo.svg" alt="" width="32" height="32" draggable="false" />
+            </span>
+            <span class="rig-title">LG Web Rig</span>
+          </div>
+          <span class="rig-pill" id="rig-peer-pill">3 SCREENS</span>
+        </div>
+
+        <!-- Scalable N-Screen Count Selector (3, 5, 7, or any custom count up to 27) -->
+        <div class="rig-group">
+          <div class="rig-seg" id="rig-count-seg" title="Quick screen counts">
+            <button class="rig-btn active" data-count="3">3</button>
+            <button class="rig-btn" data-count="5">5</button>
+            <button class="rig-btn" data-count="7">7</button>
+          </div>
+          <label class="rig-count-box" title="Custom screen count (2 to 27)">
+            <span>N:</span>
+            <input type="number" id="rig-custom-count" min="2" max="27" value="3" />
+          </label>
+        </div>
+
+        <div class="rig-seg" id="rig-planet-seg" title="Switch Celestial Body across all screens">
+          <button type="button" class="rig-btn active" data-planet="earth">Earth</button>
+          <button type="button" class="rig-btn" data-planet="moon">Moon</button>
+          <button type="button" class="rig-btn" data-planet="mars">Mars</button>
+        </div>
+
+        <div class="rig-seg">
+          <button class="rig-btn active" id="rig-mode-wall">
+            <span class="ms">view_week</span> Flat Wall
+          </button>
+          <button class="rig-btn" id="rig-mode-curved">
+            <span class="ms">panorama_wide_angle</span> Curved LG
+          </button>
+        </div>
+
+        <div class="rig-group" id="rig-presets">
+          <button class="rig-btn" data-preset="orbit">Whole Earth</button>
+          <button class="rig-btn" data-preset="la-palma">La Palma</button>
+          <button class="rig-btn" data-preset="tokyo">Tokyo 3D</button>
+          <button class="rig-btn" data-preset="nyc">Manhattan 3D</button>
+        </div>
+
+        <div class="rig-group">
+          <div class="rig-theme-menu" id="rig-theme-menu">
+            <button
+              type="button"
+              class="rig-btn rig-theme-trigger"
+              id="rig-theme-trigger"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-controls="rig-theme-list"
+              title="Switch Map Theme across all screens"
+            >
+              <span class="rig-theme-dot" id="rig-theme-dot" aria-hidden="true"></span>
+              <span id="rig-theme-label">Map: Blue Marble</span>
+              <span class="ms rig-theme-caret" aria-hidden="true">expand_more</span>
+            </button>
+            <div class="rig-theme-popover" id="rig-theme-popover">
+              <div
+                class="rig-theme-popover-scroll"
+                id="rig-theme-list"
+                role="listbox"
+                tabindex="-1"
+                aria-label="Map Themes"
+              ></div>
+            </div>
+          </div>
+          <button class="rig-btn" id="rig-add-kml" title="Import KML/KMZ/GeoJSON into all panes">
+            <span class="ms">upload_file</span> KML
+          </button>
+          <button class="rig-btn tonal" id="rig-popout" title="Open N independent synced Chrome windows">
+            <span class="ms">open_in_new</span> <span id="rig-popout-label">Pop Out 3 Tabs</span>
+          </button>
+          <a class="rig-btn" href="./index.html" draggable="false" title="Back to Full LG Web UI">
+            <span class="ms">fullscreen</span> Full UI
+          </a>
+        </div>
+      </header>
+
+      <!-- Dynamically populated with N synced panoramic screen iframes -->
+      <main class="rig-stage mode-wall" id="rig-stage"></main>
+
+      <footer class="rig-footer">
+        <span class="rig-footer-msg" id="rig-footer-msg">Scales dynamically to any number of open Chrome tabs (3, 5, 7, 27+) — drag, zoom, or push `/api/lg-connection/*` to control every screen in lockstep.</span>
+        <span id="rig-channel-label">CHANNEL: panoglobe-sync-v1</span>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/rig.js"></script>
+  </body>
+</html>

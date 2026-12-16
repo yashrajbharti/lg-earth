@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>LG Web — Liquid Galaxy 3D Panoramic Web</title>
+    <meta name="theme-color" content="#0e1012" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/favicon.svg?v=3" />
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png?v=3" />
+    <link rel="shortcut icon" href="/favicon.ico?v=3" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400..600,0..1,0&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles/main.css" />
+  </head>
+  <body>
+    <canvas id="starfield-canvas" aria-hidden="true"></canvas>
+
+    <div id="viewport-clip">
+      <div id="map-stage"></div>
+    </div>
+
+    <div id="fx-vignette"></div>
+    <div id="fx-scanlines"></div>
+
+    <!-- Hidden file picker for KML / KMZ / GeoJSON -->
+    <input type="file" id="kml-file-input" accept=".kml,.kmz,.geojson,.json" multiple hidden />
+
+    <!-- Global KML Drag & Drop Overlay -->
+    <div id="drop-overlay">
+      <div class="drop-overlay-card">
+        <span class="ms">cloud_upload</span>
+        <h2>Drop KML, KMZ, or GeoJSON</h2>
+        <p>Renders instantly on the 3D globe and syncs across every linked Chrome tab</p>
+      </div>
+    </div>
+
+    <div id="hud-root">
+      <!-- Minimal corner pill for slave tabs / hidden-HUD / virtual rig panes -->
+      <button id="screen-corner-pill" title="Click or press H to toggle UI"></button>
+
+      <!-- Liquid Galaxy Slave Screen Overlays (Leftmost Screen Logo & Rightmost Screen HTML Balloon) -->
+      <div id="lg-logo-overlay" aria-label="Left Screen Logo Overlay"></div>
+      <div id="lg-balloon-overlay" aria-label="Right Screen Balloon Overlay"></div>
+
+      <!-- GOOGLE EARTH STYLE TOP MENU BAR (Material 3 Expressive) -->
+      <header class="ge-menubar">
+        <div class="ge-bar-left">
+          <button class="ge-brand-btn" id="btn-brand-sheet" title="Toggle Projects & Layers Drawer">
+            <span class="ge-logo-badge" aria-hidden="true">
+              <img src="/lgweb-logo.svg" alt="" width="34" height="34" draggable="false" />
+            </span>
+            <span class="ge-brand-name">LG Web</span>
+            <span class="ge-brand-tag" id="header-screen-badge">CENTER · 0</span>
+          </button>
+
+          <nav class="ge-menus" id="ge-menus" role="menubar" aria-label="Earth Menu Bar">
+            <!-- FILE -->
+            <div class="ge-menu-wrap">
+              <button type="button" class="ge-menu-trigger" role="menuitem" tabindex="0" aria-haspopup="menu" aria-expanded="false" aria-controls="ge-menu-file">File</button>
+              <div class="ge-dropdown" id="ge-menu-file" role="menu" aria-label="File">
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="import-kml">
+                  <span class="ge-menu-item-left"><span class="ms">upload_file</span>Import KML / KMZ / GeoJSON…</span>
+                  <span class="ge-menu-kbd">Drop</span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" id="menu-sample-0" role="menuitem" tabindex="-1" data-action="load-sample" data-value="sample-la-palma">
+                  <span class="ge-menu-item-left"><span class="ms">volcano</span>Sample: La Palma Volcano KML</span>
+                </button>
+                <button type="button" class="ge-menu-item" id="menu-sample-1" role="menuitem" tabindex="-1" data-action="load-sample" data-value="sample-lg-hubs">
+                  <span class="ge-menu-item-left"><span class="ms">hub</span>Sample: Liquid Galaxy Hubs KML</span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="export-kml">
+                  <span class="ge-menu-item-left"><span class="ms">download</span>Export Active KML</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="clear-kml">
+                  <span class="ge-menu-item-left"><span class="ms">layers_clear</span>Clear KML Overlays</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- VIEW -->
+            <div class="ge-menu-wrap">
+              <button type="button" class="ge-menu-trigger" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-controls="ge-menu-view">View</button>
+              <div class="ge-dropdown" id="ge-menu-view" role="menu" aria-label="View">
+                <button type="button" class="ge-menu-item active-item" role="menuitem" tabindex="-1" data-action="set-planet" data-value="earth">
+                  <span class="ge-menu-item-left"><span class="ms">public</span>Explore Earth</span>
+                  <span class="ms ge-menu-check" aria-hidden="true">check</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="set-planet" data-value="moon">
+                  <span class="ge-menu-item-left"><span class="ms">dark_mode</span>Explore Moon (NASA LRO)</span>
+                  <span class="ms ge-menu-check" aria-hidden="true">check</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="set-planet" data-value="mars">
+                  <span class="ge-menu-item-left"><span class="ms">brightness_7</span>Explore Mars (NASA Viking)</span>
+                  <span class="ms ge-menu-check" aria-hidden="true">check</span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="set-proj" data-value="globe">
+                  <span class="ge-menu-item-left"><span class="ms">language</span>3D Globe Projection</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="set-proj" data-value="mercator">
+                  <span class="ge-menu-item-left"><span class="ms">map</span>Flat Mercator Map</span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="reset-orbit">
+                  <span class="ge-menu-item-left"><span class="ms" id="menu-reset-view-icon">public</span><span id="menu-reset-view-label">Whole Earth</span></span>
+                  <span class="ge-menu-kbd">R</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="toggle-orbit">
+                  <span class="ge-menu-item-left"><span class="ms">360</span><span id="menu-auto-orbit-label">Toggle Auto-Rotate Earth</span></span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="toggle-sheet">
+                  <span class="ge-menu-item-left"><span class="ms">dock_to_right</span>Toggle Side Panel</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="fullscreen">
+                  <span class="ge-menu-item-left"><span class="ms">fullscreen</span>Fullscreen</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="toggle-hud">
+                  <span class="ge-menu-item-left"><span class="ms">visibility_off</span>Hide UI</span>
+                  <span class="ge-menu-kbd">H</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- LAYERS -->
+            <div class="ge-menu-wrap">
+              <button type="button" class="ge-menu-trigger" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-controls="ge-menu-layers">Layers</button>
+              <div class="ge-dropdown" id="ge-menu-layers" role="menu" aria-label="Layers">
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="open-tab" data-value="kml">
+                  <span class="ge-menu-item-left"><span class="ms">folder_special</span>Projects &amp; KML Sheet</span>
+                  <span class="ge-menu-kbd">K</span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="toggle-layer" data-value="satellites">
+                  <span class="ge-menu-item-left"><span class="ms">satellite_alt</span>Live Satellites (SGP4)</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="toggle-layer" data-value="flights">
+                  <span class="ge-menu-item-left"><span class="ms">flight</span>Global Flights (ADS-B)</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="toggle-layer" data-value="cables">
+                  <span class="ge-menu-item-left"><span class="ms">cable</span>Submarine Fiber Cables</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="toggle-layer" data-value="earthquakes">
+                  <span class="ge-menu-item-left"><span class="ms">earthquake</span>USGS Earthquakes</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="toggle-layer" data-value="terminator">
+                  <span class="ge-menu-item-left"><span class="ms">brightness_6</span>Day / Night Terminator</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- RIG -->
+            <div class="ge-menu-wrap">
+              <button type="button" class="ge-menu-trigger" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-controls="ge-menu-rig">Rig</button>
+              <div class="ge-dropdown" id="ge-menu-rig" role="menu" aria-label="Rig">
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="set-mode" data-value="single">
+                  <span class="ge-menu-item-left"><span class="ms">crop_landscape</span>Single Screen</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="set-mode" data-value="wall">
+                  <span class="ge-menu-item-left"><span class="ms">view_week</span>Flat Panoramic Wall</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="set-mode" data-value="curved">
+                  <span class="ge-menu-item-left"><span class="ms">panorama_wide_angle</span>Curved LG Cockpit</span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="add-screen-tab">
+                  <span class="ge-menu-item-left"><span class="ms">add_to_queue</span>Add Next Screen Tab</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="open-rig-sim">
+                  <span class="ge-menu-item-left"><span class="ms">grid_view</span>Multi-Screen Rig Simulator (N Screens)</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="open-tab" data-value="rig">
+                  <span class="ge-menu-item-left"><span class="ms">tune</span>Rig Calibration &amp; WS Sync</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- API RECEIVER (LGWeb Virtual Rig Server) -->
+            <div class="ge-menu-wrap">
+              <button type="button" class="ge-menu-trigger" role="menuitem" tabindex="-1" aria-haspopup="menu" aria-expanded="false" aria-controls="ge-menu-api">API</button>
+              <div class="ge-dropdown" id="ge-menu-api" role="menu" aria-label="API">
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="open-api">
+                  <span class="ge-menu-item-left"><span class="ms">api</span>Rig API Console &amp; Endpoints…</span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="api-sim-logo">
+                  <span class="ge-menu-item-left"><span class="ms">branding_watermark</span>Show Logo (Left Screen -1)</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="api-sim-balloon">
+                  <span class="ge-menu-item-left"><span class="ms">chat_bubble</span>Show Balloon (Right Screen +1)</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="api-start-orbit">
+                  <span class="ge-menu-item-left"><span class="ms">360</span>Start 360° Rig Orbit</span>
+                </button>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="api-stop-orbit">
+                  <span class="ge-menu-item-left"><span class="ms">stop_circle</span>Stop Rig Orbit</span>
+                </button>
+                <div class="ge-menu-divider" role="separator"></div>
+                <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="api-clean-all">
+                  <span class="ge-menu-item-left"><span class="ms">cleaning_services</span>Clean KML, Logo &amp; Balloon</span>
+                </button>
+              </div>
+            </div>
+          </nav>
+        </div>
+
+        <!-- Center Google Earth Search Bar -->
+        <div class="ge-search-wrap" id="ge-search-wrap">
+          <div class="ge-search-box">
+            <span class="ms" aria-hidden="true">search</span>
+            <input
+              type="text"
+              class="ge-search-input"
+              id="ge-search-input"
+              role="combobox"
+              aria-label="Search Earth, places, or coordinates"
+              aria-autocomplete="list"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-controls="ge-search-results"
+              placeholder="Search Earth"
+              autocomplete="off"
+            />
+            <button
+              type="button"
+              class="ge-search-clear"
+              id="ge-search-clear"
+              aria-label="Clear search"
+              title="Clear search"
+            >
+              <span class="ms" aria-hidden="true">close</span>
+            </button>
+          </div>
+          <div
+            class="ge-search-results"
+            id="ge-search-results"
+            role="listbox"
+            aria-label="Search suggestions"
+          ></div>
+        </div>
+
+        <!-- Right Quick Action Pills (outer right edge preserves pill curve!) -->
+        <div class="ge-bar-right">
+          <div class="peer-pill" title="Connected panoramic Chrome screens (auto-scales to any count)">
+            <span class="m3-status-dot ok"></span>
+            <span id="peer-count">1 SCREEN</span>
+            <span class="peer-chips" id="peer-chips"></span>
+          </div>
+          <button class="m3-pill-btn tonal hide-mobile" id="btn-add-screen" title="Open another synced panoramic screen tab (+1, -1, +2, -2, ...)">
+            <span class="ms ms-sm">add_to_queue</span><span class="btn-label-desktop">+ Screen</span>
+          </button>
+          <a class="m3-pill-btn hide-mobile" id="btn-rig-sim" href="./rig.html" draggable="false" title="Open scalable N-Screen Rig Simulator (3, 5, 7, 27+)">
+            <span class="ms ms-sm">view_week</span><span class="btn-label-desktop">Rig Sim</span>
+          </a>
+          <button class="m3-pill-btn" id="btn-open-api" title="Open LG Web Incoming Rig API Console & Starter Docs">
+            <span class="m3-status-dot warn"></span><span class="ms ms-sm">api</span><span class="btn-label-desktop">Rig API</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- MATERIAL 3 EXPRESSIVE LEFT SIDE SHEET (Default tab: Themes — no KML clutter on load!) -->
+      <aside class="m3-sheet" id="m3-sheet">
+        <div class="sheet-tabs">
+          <button class="sheet-tab-btn active" data-tab="themes">
+            <span class="ms">palette</span>
+            <span>Themes</span>
+          </button>
+          <button class="sheet-tab-btn" data-tab="layers" id="tab-btn-layers">
+            <span class="ms">layers</span>
+            <span id="tab-btn-layers-label">Feeds</span>
+          </button>
+          <button class="sheet-tab-btn" data-tab="rig">
+            <span class="ms">panorama_wide_angle</span>
+            <span>Rig</span>
+          </button>
+          <button class="sheet-tab-btn" data-tab="kml">
+            <span class="ms">folder_special</span>
+            <span>KML</span>
+          </button>
+        </div>
+
+        <div class="sheet-body">
+          <!-- TAB 1 (DEFAULT): CELESTIAL BODY, MAP THEMES, DESTINATIONS & VISUAL FX -->
+          <div class="tab-pane active" id="pane-themes">
+            <div class="section-label"><span>Celestial Body</span><span id="planet-active-label">Earth</span></div>
+            <div class="seg-group" id="planet-seg" role="group" aria-label="Switch Celestial Body">
+              <button type="button" class="seg-btn active" data-planet="earth">Earth</button>
+              <button type="button" class="seg-btn" data-planet="moon">Moon</button>
+              <button type="button" class="seg-btn" data-planet="mars">Mars</button>
+            </div>
+
+            <div class="section-label"><span id="themes-section-title">Earth Map Styles</span><span id="theme-count-badge">16 Styles</span></div>
+            <div class="theme-grid" id="theme-grid"></div>
+
+            <div class="section-label"><span id="dest-section-title">Earth Destinations</span></div>
+            <div class="preset-grid" id="preset-grid"></div>
+
+            <div class="section-label"><span>Projection &amp; Effects</span></div>
+            <div class="seg-group cols-2" id="proj-seg">
+              <button class="seg-btn active" data-proj="globe">3D Globe</button>
+              <button class="seg-btn" data-proj="mercator">Flat Map</button>
+            </div>
+
+            <div class="m3-card-inner">
+              <div class="m3-slider-field">
+                <div class="m3-slider-head">
+                  <span>Layer Glow</span>
+                  <span class="m3-val-chip" id="glow-val">100%</span>
+                </div>
+                <div class="m3-slider" data-slider-for="glow-slider" style="--val: 42.8%;">
+                  <div class="m3-slider-track-active"></div>
+                  <div class="m3-slider-handle"></div>
+                  <div class="m3-slider-track-inactive"><span class="m3-slider-stop"></span></div>
+                  <input type="range" id="glow-slider" min="0.4" max="1.8" step="0.1" value="1.0" />
+                </div>
+              </div>
+
+              <label class="m3-switch-row">
+                <div>
+                  <div class="m3-switch-title" id="orbit-toggle-title">Auto-Rotate Earth</div>
+                  <div class="m3-switch-sub" id="orbit-toggle-sub">Slowly rotate Earth across all screens</div>
+                </div>
+                <span class="m3-switch">
+                  <input type="checkbox" id="orbit-toggle" checked />
+                  <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+                </span>
+              </label>
+
+              <label class="m3-switch-row">
+                <div>
+                  <div class="m3-switch-title">CRT Scanlines FX</div>
+                  <div class="m3-switch-sub">Subtle tactical monitor scanline overlay</div>
+                </div>
+                <span class="m3-switch">
+                  <input type="checkbox" id="scanlines-toggle" />
+                  <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <!-- TAB 2: LIVE FEEDS / PLANETARY LAYERS -->
+          <div class="tab-pane" id="pane-layers">
+            <div class="section-label"><span id="layers-section-title">Live Earth Feeds</span><span id="layers-section-badge">GPU deck.gl</span></div>
+            <div id="layer-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+          </div>
+
+          <!-- TAB 3: PANORAMIC RIG & SYNC -->
+          <div class="tab-pane" id="pane-rig">
+            <div class="section-label"><span>Panoramic Mode (All Tabs)</span></div>
+            <div class="seg-group" id="mode-seg">
+              <button class="seg-btn" data-mode="single">Single</button>
+              <button class="seg-btn" data-mode="wall">Flat Wall</button>
+              <button class="seg-btn" data-mode="curved">Curved LG</button>
+            </div>
+
+            <div class="section-label">
+              <span>This Tab's Screen Index</span>
+              <span id="rig-scale-badge" style="color:var(--m3-primary)">1 Active</span>
+            </div>
+            <div class="stepper-pill">
+              <button class="stepper-btn" id="btn-screen-dec" title="Shift screen index left (-1)">
+                <span class="ms ms-sm">remove</span>
+              </button>
+              <div class="stepper-readout" id="screen-slot-readout">Screen 0 (Center)</div>
+              <button class="stepper-btn" id="btn-screen-inc" title="Shift screen index right (+1)">
+                <span class="ms ms-sm">add</span>
+              </button>
+              <button class="stepper-btn" id="btn-screen-zero" title="Reset to Center Master (0)">0</button>
+            </div>
+            <div style="font-size:11px; color:var(--m3-on-surface-variant); line-height:1.45;">
+              Auto-scales to any count of open tabs (3, 5, 7, 27+). Use <code>?screen=N</code> or spawn another tab below.
+            </div>
+
+            <div class="m3-card-inner">
+              <div class="m3-slider-field">
+                <div class="m3-slider-head">
+                  <span>Bezel Gap</span>
+                  <span class="m3-val-chip" id="bezel-val">0px</span>
+                </div>
+                <div class="m3-slider" data-slider-for="bezel-slider" style="--val: 0%;">
+                  <div class="m3-slider-track-active"></div>
+                  <div class="m3-slider-handle"></div>
+                  <div class="m3-slider-track-inactive"><span class="m3-slider-stop"></span></div>
+                  <input type="range" id="bezel-slider" min="0" max="80" step="2" value="0" />
+                </div>
+              </div>
+
+              <div class="m3-slider-field">
+                <div class="m3-slider-head">
+                  <span>Curved Yaw Angle</span>
+                  <span class="m3-val-chip" id="yaw-val">36°</span>
+                </div>
+                <div class="m3-slider" data-slider-for="yaw-slider" style="--val: 47.2%;">
+                  <div class="m3-slider-track-active"></div>
+                  <div class="m3-slider-handle"></div>
+                  <div class="m3-slider-track-inactive"><span class="m3-slider-stop"></span></div>
+                  <input type="range" id="yaw-slider" min="10" max="65" step="1" value="36" />
+                </div>
+              </div>
+
+              <label class="m3-switch-row">
+                <div>
+                  <div class="m3-switch-title">Auto-Match Viewport hFOV</div>
+                  <div class="m3-switch-sub">Compute curved angle from screen aspect</div>
+                </div>
+                <span class="m3-switch">
+                  <input type="checkbox" id="auto-fov-toggle" checked />
+                  <span class="m3-switch-track"><span class="m3-switch-thumb"></span></span>
+                </span>
+              </label>
+            </div>
+
+            <button class="m3-pill-btn tonal" id="btn-sheet-add-screen" style="justify-content:center;">
+              <span class="ms ms-sm">add_to_queue</span> Add Next Synced Screen Tab
+            </button>
+            <a class="m3-pill-btn" href="./rig.html" draggable="false" style="justify-content:center;">
+              <span class="ms ms-sm">view_week</span> Open N-Screen Rig Simulator
+            </a>
+
+            <div class="m3-card-inner">
+              <div class="section-label">
+                <span>Multi-PC WebSocket Relay</span>
+                <span class="feed-pill sim" id="ws-status-pill">BC ONLY</span>
+              </div>
+              <div style="font-size:11px; color:var(--m3-on-surface-variant); line-height:1.45;">
+                Same-PC Chrome tabs sync automatically via <code>BroadcastChannel</code>. Run
+                <code>npm run server</code> to bridge separate PCs:
+              </div>
+              <div class="ws-row">
+                <input type="text" class="m3-input" id="ws-url-input" placeholder="ws://192.168.1.10:3000/lgws" />
+                <button class="m3-pill-btn tonal" id="btn-ws-connect" style="height:34px;">Bridge WS</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 4: KML / PROJECTS (Available via tab, File menu, or drag-and-drop) -->
+          <div class="tab-pane" id="pane-kml">
+            <div class="kml-dropzone" id="kml-dropzone">
+              <span class="ms">upload_file</span>
+              <div class="kml-dropzone-title">Add KML, KMZ, or GeoJSON</div>
+              <div class="kml-dropzone-sub">Click or drop anywhere · auto-syncs to all tabs</div>
+            </div>
+
+            <div class="section-label"><span>Quick Sample KMLs</span></div>
+            <div class="sample-kml-row" id="sample-kml-row"></div>
+
+            <div class="section-label"><span>Loaded Overlays</span></div>
+            <div id="kml-doc-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- GOOGLE EARTH KNOWLEDGE CARD / INSPECTOR -->
+      <div id="inspector-card"></div>
+
+      <!-- GOOGLE EARTH BOTTOM-RIGHT EXPRESSIVE NAVIGATION CLUSTER -->
+      <div class="ge-fab-cluster">
+        <!-- Draggable Google Earth–style Pegman (appears automatically when zoomed close on Earth) -->
+        <button
+          type="button"
+          class="m3-fab-pegman"
+          id="fab-pegman"
+          aria-label="Drag onto map for 360° Street View, or click to show Street View coverage"
+          title="Drag onto a road for 360° Street View · Click to toggle blue coverage"
+        >
+          <span class="ms" aria-hidden="true">accessibility_new</span>
+        </button>
+
+        <div class="m3-fab-stack">
+          <button class="m3-fab-icon" id="fab-compass" title="Reset North & Tilt">
+            <span class="ms" id="fab-compass-icon">explore</span>
+          </button>
+          <button class="m3-fab-icon" id="fab-3d-toggle" title="Toggle 3D Tilt / 2D Top-Down">2D</button>
+          <button class="m3-fab-icon" id="fab-zoom-in" title="Zoom In">
+            <span class="ms">add</span>
+          </button>
+          <button class="m3-fab-icon" id="fab-zoom-out" title="Zoom Out">
+            <span class="ms">remove</span>
+          </button>
+          <button class="m3-fab-icon" id="fab-reset-orbit" title="Whole Earth (R)">
+            <span class="ms" id="fab-reset-icon">public</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- BOTTOM GOOGLE EARTH STATUS BAR -->
+      <footer class="ge-statusbar">
+        <div id="ticker-coords"><strong>28.000°</strong>, <strong>8.000°</strong> · Camera <strong>10,000 km</strong></div>
+        <div class="ticker-feed" id="ticker-feed">Loading telemetry…</div>
+        <div class="status-hints">[K] KML · [R] Reset View · [H] Hide UI</div>
+      </footer>
+    </div>
+
+    <!-- Pegman Drag Ghost & Street Coverage Drop Hint -->
+    <div id="pegman-drag-ghost" aria-hidden="true">
+      <span class="ms">accessibility_new</span>
+      <span class="pegman-drop-ring"></span>
+    </div>
+    <div id="pegman-drag-banner" role="status" aria-live="polite">
+      <span class="ms ms-sm" aria-hidden="true">360</span>
+      <span>Drop Pegman on a blue road to enter free 360° Street View</span>
+    </div>
+
+    <!-- Full-Screen Multi-Screen Synced 360° Street View Stage (Panoramax + KartaView) -->
+    <div id="streetview-root" aria-label="360° Street View"></div>
+
+    <!-- MATERIAL 3 EXPRESSIVE LG WEB INCOMING RIG API CONSOLE -->
+    <div id="api-modal-backdrop">
+      <div class="m3-dialog" role="dialog" aria-labelledby="api-dialog-title">
+        <div class="m3-dialog-head">
+          <div>
+            <h2 id="api-dialog-title">LG Web Rig API Receiver</h2>
+            <p>
+              <strong>LG Web is the Liquid Galaxy rig.</strong> Point any Flutter controller, GSoC app, AI agent,
+              or <code>curl</code> script at <code>/api/lg-connection/*</code> (port <code>5173</code> in dev,
+              <code>3000</code> with <code>npm run server</code>) to drive all connected Chrome screens.
+            </p>
+          </div>
+          <button class="icon-btn" id="btn-api-close" title="Close">
+            <span class="ms">close</span>
+          </button>
+        </div>
+
+        <div class="m3-dialog-body">
+          <div class="lg-status-banner" id="api-dialog-status"></div>
+
+          <div>
+            <div class="section-label" style="margin-bottom:8px;">
+              <span>Test Incoming Rig API Calls</span>
+              <span>Executes on All Screens</span>
+            </div>
+            <div class="lg-actions-grid">
+              <button class="m3-chip-btn" id="btn-sim-flyto">
+                <span class="ms ms-sm">flight_takeoff</span> <span id="btn-sim-flyto-label">FlyTo Tokyo</span>
+              </button>
+              <button class="m3-chip-btn" id="btn-sim-kml">
+                <span class="ms ms-sm">upload_file</span> Send KML
+              </button>
+              <button class="m3-chip-btn" id="btn-sim-logo">
+                <span class="ms ms-sm">branding_watermark</span> Logo (Left -1)
+              </button>
+              <button class="m3-chip-btn" id="btn-sim-balloon">
+                <span class="ms ms-sm">chat_bubble</span> Balloon (Right +1)
+              </button>
+              <button class="m3-chip-btn" id="btn-sim-orbit">
+                <span class="ms ms-sm">360</span> Start Orbit
+              </button>
+              <button class="m3-chip-btn" id="btn-sim-stop-orbit">
+                <span class="ms ms-sm">stop_circle</span> Stop Orbit
+              </button>
+              <button class="m3-chip-btn" id="btn-sim-clean" style="color:var(--m3-danger); grid-column: 1 / -1;">
+                <span class="ms ms-sm">cleaning_services</span> Clean KML, Logo &amp; Balloon Across Rig
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-label" style="margin-bottom:6px;">
+              <span>Legacy LG Shell / SSH Command Parser</span>
+              <span>POST /api/lg-connection/exec</span>
+            </div>
+            <div class="ws-row">
+              <input
+                type="text"
+                class="m3-input"
+                id="api-exec-input"
+                value='echo "flytoview=<LookAt><longitude>0.62</longitude><latitude>41.6176</latitude><range>18000</range><tilt>58</tilt><heading>15</heading></LookAt>" > /tmp/query.txt'
+              />
+              <button class="m3-pill-btn tonal" id="btn-sim-exec" style="height:34px;">Run</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-label" style="margin-bottom:6px;">
+              <span>Live Incoming Command Log</span>
+              <span>Real-time WS Feed</span>
+            </div>
+            <div class="api-log-list" id="api-log-list"></div>
+          </div>
+
+          <div>
+            <div class="section-label snippet-head" style="margin-bottom:6px;">
+              <span>Starter Client Snippets</span>
+              <div style="display:flex; gap:4px; align-items:center;">
+                <button class="m3-chip-btn active" data-snip="curl" style="padding:3px 9px; font-size:10px; min-height:28px;">curl</button>
+                <button class="m3-chip-btn" data-snip="js" style="padding:3px 9px; font-size:10px; min-height:28px;">JS</button>
+                <button class="m3-chip-btn" data-snip="ssh" style="padding:3px 9px; font-size:10px; min-height:28px;">SSH /exec</button>
+                <button class="icon-btn" id="btn-api-copy" title="Copy snippet">
+                  <span class="ms ms-sm">content_copy</span>
+                </button>
+              </div>
+            </div>
+            <pre class="lg-curl-box" id="api-snippet-box"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- M3 Expressive Snackbar Toast -->
+    <div id="m3-toast"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

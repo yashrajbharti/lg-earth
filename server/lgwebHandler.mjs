@@ -1,0 +1,451 @@
+import { WebSocketServer } from 'ws';
+import { parseLgShellCommand } from './lgCommandParser.mjs';
+
+/**
+ * Shared LGWeb Drop-In Liquid Galaxy HTTP REST + WebSocket Rig Receiver.
+ *
+ * Mounted directly inside:
+ *  1. Vite dev server (`vite.config.js`) -> zero-config `npm run dev` on :5173
+ *  2. Standalone Node server (`server/lgweb-server.mjs`) -> production rig on :3000
+ */
+export function createLgWebRigController() {
+  const channels = new Map();
+  const commandLog = [];
+  let lastOrbitTarget = null;
+  let commandCounter = 0;
+
+  function joinChannel(ws, channel) {
+    if (ws._channel && channels.has(ws._channel)) {
+      channels.get(ws._channel).delete(ws);
+    }
+    ws._channel = channel;
+    if (!channels.has(channel)) channels.set(channel, new Set());
+    channels.get(channel).add(ws);
+  }
+
+  function broadcastToRig(channelName, message, excludeWs = null) {
+    const room = channels.get(channelName || 'panoglobe-sync-v1');
+    if (!room) return 0;
+    const raw = typeof message === 'string' ? message : JSON.stringify(message);
+    let sent = 0;
+    for (const peer of room) {
+      if (peer !== excludeWs && peer.readyState === 1) {
+        peer.send(raw);
+        sent++;
+      }
+    }
+    return sent;
+  }
+
+  function summarizePayload(action, p = {}) {
+    if (action === 'FLY_TO' || action === 'BUILD_ORBIT') {
+      return `${Number(p.latitude).toFixed(3)}°, ${Number(p.longitude).toFixed(3)}° · range ${Math.round(p.elevation || 0)}m · tilt ${Math.round(p.tilt || 0)}°`;
+    }
+    if (action === 'SEND_KML') {
+      return `${p.filename || 'upload.kml'} (${(p.kml || '').length} bytes)`;
+    }
+    if (action === 'SHOW_BALLOON') return p.title || 'KML HTML Balloon → Right Screen';
+    if (action === 'SHOW_LOGO') return p.title || 'KML ScreenOverlay Logo → Left Screen';
+    if (action === 'START_ORBIT') return '360° Orbital Fly-Around Active';
+    if (action === 'STOP_ORBIT') return 'Orbit Stopped';
+    if (action === 'CLEAN_VISUALIZATION') return 'Cleared KML Layers';
+    if (action === 'CLEAN_BALLOON') return 'Cleared Right Screen Balloon';
+    if (action === 'CLEAN_LOGOS') return 'Cleared Left Screen Logo';
+    if (action === 'RELAUNCH') return 'Rig Reset / Relaunch';
+    return p.command || action;
+  }
+
+  function dispatchLgCommand(route, action, payload, channel = 'panoglobe-sync-v1') {
+    const entry = {
+      id: ++commandCounter,
+      ts: Date.now(),
+      time: new Date().toISOString().slice(11, 19) + 'Z',
+      route,
+      action,
+      summary: summarizePayload(action, payload),
+    };
+    commandLog.unshift(entry);
+    if (commandLog.length > 40) commandLog.length = 40;
+
+    const envelope = {
+      senderId: 'lgweb-server',
+      channel,
+      type: 'LG_COMMAND',
+      command: {
+        id: entry.id,
+        action,
+        payload,
+        route,
+        ts: entry.ts,
+        time: entry.time,
+        summary: entry.summary,
+      },
+    };
+
+    let delivered = 0;
+    if (channel === '*') {
+      for (const ch of channels.keys()) {
+        delivered += broadcastToRig(ch, { ...envelope, channel: ch });
+      }
+    } else {
+      delivered = broadcastToRig(channel, envelope);
+      // Also deliver default-channel API pushes to any active isolated rig simulator rooms
+      if (channel === 'panoglobe-sync-v1') {
+        for (const ch of channels.keys()) {
+          if (ch.startsWith('lgweb-rig-')) {
+            delivered += broadcastToRig(ch, { ...envelope, channel: ch });
+          }
+        }
+      }
+    }
+    console.log(`[lgweb-api] ${route} -> ${action} (${entry.summary}) [screens: ${delivered}]`);
+    return { entry, delivered };
+  }
+
+  function setCors(res) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-LGWeb-Channel');
+  }
+
+  function sendJson(res, statusCode, body) {
+    setCors(res);
+    res.writeHead(statusCode, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(body));
+  }
+
+  function readRawBody(req, maxBytes = 15 * 1024 * 1024) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let total = 0;
+      req.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > maxBytes) {
+          reject(new Error('Payload too large'));
+          req.destroy();
+          return;
+        }
+        chunks.push(chunk);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks)));
+      req.on('error', reject);
+    });
+  }
+
+  function parseMultipart(buffer, contentType) {
+    const m = contentType.match(/boundary=(?:"([^"]+)"|([^\s;]+))/i);
+    if (!m) return { fields: {}, fileText: '', fileName: '' };
+    const boundary = `--${m[1] || m[2]}`;
+    const raw = buffer.toString('utf8');
+    const parts = raw.split(boundary).slice(1, -1);
+
+    const fields = {};
+    let fileText = '';
+    let fileName = '';
+
+    for (const part of parts) {
+      const sep = part.indexOf('\r\n\r\n');
+      if (sep === -1) continue;
+      const headerStr = part.slice(0, sep);
+      const body = part.slice(sep + 4).replace(/\r\n$/, '');
+
+      const nameMatch = headerStr.match(/name="([^"]+)"/i);
+      if (!nameMatch) continue;
+      const fieldName = nameMatch[1];
+      const fnMatch = headerStr.match(/filename="([^"]+)"/i);
+
+      if (fnMatch) {
+        fileName = fnMatch[1];
+        fileText = body;
+      } else {
+        fields[fieldName] = body.trim();
+      }
+    }
+
+    return { fields, fileText, fileName };
+  }
+
+  async function parseRequestPayload(req) {
+    const ct = String(req.headers['content-type'] || '');
+    const buf = await readRawBody(req);
+    if (!buf.length) return {};
+
+    if (ct.includes('multipart/form-data')) {
+      return parseMultipart(buf, ct);
+    }
+    if (ct.includes('application/json')) {
+      try {
+        return JSON.parse(buf.toString('utf8'));
+      } catch {
+        return {};
+      }
+    }
+    const text = buf.toString('utf8');
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { rawText: text };
+    }
+  }
+
+  /**
+   * Express/Connect/Node HTTP handler. Returns `true` if handled, `false` to pass through.
+   */
+  async function handleHttp(req, res) {
+    const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const pathname = urlObj.pathname.replace(/\/+$/, '') || '/';
+
+    const isLgRoute =
+      pathname === '/ping' ||
+      pathname.startsWith('/api/lg-connection/') ||
+      pathname.startsWith('/api/lgweb/');
+
+    if (!isLgRoute) return false;
+
+    setCors(res);
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return true;
+    }
+
+    const channel =
+      req.headers['x-lgweb-channel'] ||
+      urlObj.searchParams.get('channel') ||
+      'panoglobe-sync-v1';
+
+    if (req.method === 'GET' && pathname === '/ping') {
+      sendJson(res, 200, {
+        message: 'pong@@',
+        rig: 'LGWeb Virtual Liquid Galaxy Rig',
+        connectedScreens: channels.get(channel)?.size || 0,
+      });
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/lgweb/status') {
+      sendJson(res, 200, {
+        statusCode: 200,
+        rig: 'LGWeb',
+        channel,
+        connectedClients: channels.get(channel)?.size || 0,
+        recentCommands: commandLog.slice(0, 15),
+      });
+      return true;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/lgweb/logs') {
+      sendJson(res, 200, { statusCode: 200, logs: commandLog });
+      return true;
+    }
+
+    if (req.method === 'POST' && pathname.startsWith('/api/lg-connection/')) {
+      const endpoint = pathname.slice('/api/lg-connection/'.length);
+      let body = {};
+      try {
+        body = await parseRequestPayload(req);
+      } catch (err) {
+        sendJson(res, 400, { success: false, message: err.message });
+        return true;
+      }
+
+      const ok = (message, data = {}) => {
+        sendJson(res, 200, { message, statusCode: 200, data });
+        return true;
+      };
+
+      switch (endpoint) {
+        case 'check-connection':
+          return ok('Connection Successfull', {
+            rig: 'LGWeb Virtual Rig',
+            screens: channels.get(channel)?.size || 0,
+          });
+
+        case 'connect-lg':
+          return ok('Connected to LG', {
+            rig: 'LGWeb Virtual Rig',
+            screens: channels.get(channel)?.size || 0,
+          });
+
+        case 'flyto': {
+          const latitude = Number(body.latitude ?? body.lat);
+          const longitude = Number(body.longitude ?? body.lng ?? body.lon);
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
+            sendJson(res, 400, {
+              success: false,
+              message: 'latitude and longitude are required numbers',
+            });
+            return true;
+          }
+          const payload = {
+            latitude,
+            longitude,
+            elevation: Number(body.elevation ?? body.range ?? 150000),
+            tilt: Number(body.tilt ?? body.pitch ?? 50),
+            bearing: Number(body.bearing ?? body.heading ?? 0),
+          };
+          const { delivered } = dispatchLgCommand(pathname, 'FLY_TO', payload, channel);
+          return ok('FlyTo executed on LGWeb rig', { ...payload, screens: delivered });
+        }
+
+        case 'send-kml': {
+          const kml = body.fileText || body.kml || body.rawText || '';
+          const filename =
+            body.fields?.filename || body.filename || body.fileName || 'incoming.kml';
+          if (!kml.trim()) {
+            sendJson(res, 400, {
+              success: false,
+              message: 'Missing KML payload (multipart `file` or JSON `{ kml, filename }`)',
+            });
+            return true;
+          }
+          const { delivered } = dispatchLgCommand(
+            pathname,
+            'SEND_KML',
+            { kml, filename: filename.endsWith('.kml') ? filename : `${filename}.kml` },
+            channel
+          );
+          return ok(`KML "${filename}" rendered on LGWeb rig`, { filename, screens: delivered });
+        }
+
+        case 'build-orbit': {
+          const latitude = Number(body.latitude ?? body.lat);
+          const longitude = Number(body.longitude ?? body.lng ?? body.lon);
+          lastOrbitTarget = {
+            latitude: Number.isFinite(latitude) ? latitude : undefined,
+            longitude: Number.isFinite(longitude) ? longitude : undefined,
+            elevation: Number(body.elevation ?? body.range ?? 12000),
+            tilt: Number(body.tilt ?? 60),
+            bearing: Number(body.bearing ?? 0),
+          };
+          const { delivered } = dispatchLgCommand(pathname, 'BUILD_ORBIT', lastOrbitTarget, channel);
+          return ok('Orbit built on LGWeb rig', { ...lastOrbitTarget, screens: delivered });
+        }
+
+        case 'start-orbit': {
+          const { delivered } = dispatchLgCommand(pathname, 'START_ORBIT', lastOrbitTarget || {}, channel);
+          return ok('Orbit started on LGWeb rig', { screens: delivered });
+        }
+
+        case 'stop-orbit':
+        case 'clean-orbit': {
+          const { delivered } = dispatchLgCommand(pathname, 'STOP_ORBIT', {}, channel);
+          return ok('Orbit stopped on LGWeb rig', { screens: delivered });
+        }
+
+        case 'clean-visualization': {
+          const { delivered } = dispatchLgCommand(pathname, 'CLEAN_VISUALIZATION', {}, channel);
+          return ok('KML visualization cleaned on LGWeb rig', { screens: delivered });
+        }
+
+        case 'show-balloon': {
+          const payload = {
+            kml: body.kml || '',
+            title: body.title || '',
+            html: body.html || '',
+            screens: Number(body.screens) || 3,
+          };
+          const { delivered } = dispatchLgCommand(pathname, 'SHOW_BALLOON', payload, channel);
+          return ok('Balloon shown on rightmost LGWeb screen', { screens: delivered });
+        }
+
+        case 'clean-balloon': {
+          const { delivered } = dispatchLgCommand(pathname, 'CLEAN_BALLOON', {}, channel);
+          return ok('Balloon cleaned on LGWeb rig', { screens: delivered });
+        }
+
+        case 'show-logo': {
+          const payload = {
+            kml: body.kml || '',
+            imageUrl: body.imageUrl || '',
+            title: body.title || '',
+            screens: Number(body.screens) || 3,
+          };
+          const { delivered } = dispatchLgCommand(pathname, 'SHOW_LOGO', payload, channel);
+          return ok('Logo shown on leftmost LGWeb screen', { screens: delivered });
+        }
+
+        case 'clean-logos': {
+          const { delivered } = dispatchLgCommand(pathname, 'CLEAN_LOGOS', {}, channel);
+          return ok('Logos cleaned on LGWeb rig', { screens: delivered });
+        }
+
+        case 'relaunch-lg':
+        case 'reboot-lg':
+        case 'shutdown-lg': {
+          const { delivered } = dispatchLgCommand(pathname, 'RELAUNCH', { mode: endpoint }, channel);
+          return ok(`Executed ${endpoint} on LGWeb virtual rig`, { screens: delivered });
+        }
+
+        case 'exec': {
+          const cmd = body.command || body.cmd || body.rawText || '';
+          const parsed = parseLgShellCommand(cmd);
+          if (!parsed) {
+            sendJson(res, 400, { success: false, message: 'Missing `command` string' });
+            return true;
+          }
+          const { delivered } = dispatchLgCommand(pathname, parsed.action, parsed.payload, channel);
+          return ok(`Parsed LG command → ${parsed.action}`, { parsed, screens: delivered });
+        }
+
+        default:
+          sendJson(res, 404, { success: false, message: `Unknown LGWeb endpoint: ${pathname}` });
+          return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Attaches WebSocket screen sync & API command broadcasting to any Node `http.Server`.
+   * Pass `pathFilter` (e.g. `'/lgws'`) when co-hosting with Vite HMR so HMR upgrades are untouched!
+   */
+  function attachWebSocket(httpServer, pathFilter = null) {
+    const wss = new WebSocketServer({ noServer: true });
+
+    httpServer.on('upgrade', (req, socket, head) => {
+      const urlObj = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      if (pathFilter && urlObj.pathname !== pathFilter) return;
+
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    });
+
+    wss.on('connection', (ws) => {
+      joinChannel(ws, 'panoglobe-sync-v1');
+      ws.send(
+        JSON.stringify({
+          senderId: 'lgweb-server',
+          type: 'LG_LOG_HISTORY',
+          logs: commandLog.slice(0, 20),
+        })
+      );
+
+      ws.on('message', (raw) => {
+        let msg;
+        try {
+          msg = JSON.parse(raw.toString());
+        } catch {
+          return;
+        }
+        if (msg.type === 'JOIN_CHANNEL' && msg.channel) {
+          joinChannel(ws, String(msg.channel));
+          return;
+        }
+        broadcastToRig(msg.channel || ws._channel, raw.toString(), ws);
+      });
+
+      ws.on('close', () => {
+        if (ws._channel && channels.has(ws._channel)) {
+          channels.get(ws._channel).delete(ws);
+        }
+      });
+    });
+
+    return wss;
+  }
+
+  return { handleHttp, attachWebSocket, dispatchLgCommand, channels, commandLog };
+}

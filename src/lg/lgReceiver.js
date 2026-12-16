@@ -1,0 +1,328 @@
+import { parseKmlString, rangeToMapLibreZoom } from '../kml/kmlParser.js';
+import { PLANETS } from '../map/planetaryData.js';
+
+/**
+ * Browser-side Liquid Galaxy Virtual Rig Receiver.
+ *
+ * Translates incoming `LG_COMMAND` envelopes (from `server/lgweb-server.mjs` HTTP/WS
+ * endpoints or local API simulator) directly into 3D globe actions across all synced
+ * Chrome screens:
+ *  - FLY_TO             -> synchronized smooth FlyTo across all screens
+ *  - SEND_KML           -> parses KML XML & syncs features across all screens
+ *  - BUILD_ORBIT / START_ORBIT / STOP_ORBIT -> smooth 360° orbital camera spin
+ *  - SHOW_LOGO          -> renders KML <ScreenOverlay> logo on Leftmost Screen (-1)
+ *  - SHOW_BALLOON       -> renders HTML KML Balloon on Rightmost Screen (+1)
+ *  - CLEAN_VISUALIZATION / CLEAN_BALLOON / CLEAN_LOGOS / RELAUNCH
+ */
+
+function sanitizeBalloonHtml(html = '') {
+  return String(html)
+    .replace(/<script[\s\S]*?<\/script>/gi, '')
+    .replace(/on\w+\s*=\s*(['"]).*?\1/gi, '')
+    .replace(/javascript:/gi, '');
+}
+
+export function extractLogoFromKml(payload = {}) {
+  if (payload.imageUrl) {
+    return {
+      title: payload.title || 'LG Web Rig',
+      imageUrl: payload.imageUrl,
+    };
+  }
+  const kml = payload.kml || '';
+  const hrefMatch = kml.match(/<href[^>]*>\s*([^<\s]+)\s*<\/href>/i);
+  const nameMatch = kml.match(/<name[^>]*>([^<]+)<\/name>/i);
+  return {
+    title: payload.title || (nameMatch ? nameMatch[1].trim() : 'Liquid Galaxy Web'),
+    imageUrl: hrefMatch ? hrefMatch[1].trim() : '',
+  };
+}
+
+export function extractBalloonFromKml(payload = {}) {
+  if (payload.html || payload.title) {
+    return {
+      title: payload.title || 'LG Web Balloon',
+      html: sanitizeBalloonHtml(payload.html || ''),
+    };
+  }
+  const kml = payload.kml || '';
+  const nameMatch = kml.match(/<Placemark[\s\S]*?<name[^>]*>([^<]+)<\/name>/i) || kml.match(/<name[^>]*>([^<]+)<\/name>/i);
+  const cdataMatch = kml.match(/<description[^>]*>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/description>/i);
+  const plainDesc = kml.match(/<description[^>]*>([\s\S]*?)<\/description>/i);
+  const rawHtml = cdataMatch ? cdataMatch[1] : plainDesc ? plainDesc[1] : '';
+
+  return {
+    title: nameMatch ? nameMatch[1].trim() : 'LG Web Telemetry Balloon',
+    html: sanitizeBalloonHtml(rawHtml || 'Received KML balloon payload on rightmost screen.'),
+  };
+}
+
+export class LgRigReceiver {
+  constructor({ sync, camera, onToast, onCommandLog }) {
+    this.sync = sync;
+    this.camera = camera;
+    this.onToast = onToast;
+    this.onCommandLog = onCommandLog;
+    this.logs = [];
+    this._processedIds = new Set();
+    this._orbitTarget = null;
+
+    this.logoEl = document.getElementById('lg-logo-overlay');
+    this.balloonEl = document.getElementById('lg-balloon-overlay');
+
+    sync.on('lgLogs', (logs) => {
+      this.logs = logs.slice(0, 30);
+      this.onCommandLog?.(this.logs);
+    });
+
+    sync.on('lgCommand', (cmd) => this.handleCommand(cmd));
+    sync.on('state', () => this.renderSlaveOverlays());
+    sync.on('peers', () => this.renderSlaveOverlays());
+  }
+
+  /**
+   * Determine if this browser tab is the authoritative commander for state mutations
+   * (Master Screen 0 if present, otherwise lowest-index screen).
+   */
+  isAuthoritativeScreen() {
+    const peers = this.sync.getPeers().filter((p) => p.role !== 'controller');
+    if (!peers.length) return true;
+    const masters = peers
+      .filter((p) => p.screenIndex === 0)
+      .sort((a, b) => a.tabId.localeCompare(b.tabId));
+    if (masters.length) return masters[0].tabId === this.sync.tabId;
+    const sorted = [...peers].sort((a, b) => a.tabId.localeCompare(b.tabId));
+    return sorted[0].tabId === this.sync.tabId;
+  }
+
+  handleCommand(cmd) {
+    if (!cmd) return;
+    if (cmd.id && this._processedIds.has(cmd.id)) return;
+    if (cmd.id) this._processedIds.add(cmd.id);
+
+    this.logs.unshift({
+      id: cmd.id || Date.now(),
+      time: cmd.time || new Date().toISOString().slice(11, 19) + 'Z',
+      route: cmd.route || '/api/lg-connection',
+      action: cmd.action,
+      summary: cmd.summary || cmd.action,
+    });
+    if (this.logs.length > 35) this.logs.length = 35;
+    this.onCommandLog?.(this.logs);
+
+    // Only one authoritative tab translates an incoming server command into synced state/flyTo
+    // so 3 connected screens don't apply duplicate KML docs or fight over camera sync.
+    if (!this.isAuthoritativeScreen()) return;
+
+    const p = cmd.payload || {};
+
+    switch (cmd.action) {
+      case 'FLY_TO': {
+        const lat = Number(p.latitude);
+        const lng = Number(p.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        const zoom = rangeToMapLibreZoom(Number(p.elevation) || 150000, lat);
+        const pitch = Math.max(0, Math.min(80, Number(p.tilt) || 50));
+        const bearing = Number(p.bearing) || 0;
+        this.sync.updateState({ rigOrbit: { active: false, target: null } });
+        this.sync.broadcastFlyTo({
+          center: [lng, lat],
+          zoom,
+          pitch,
+          bearing,
+          projection: 'globe',
+          duration: 2000,
+        });
+        this.onToast?.(`API FlyTo → ${lat.toFixed(2)}°, ${lng.toFixed(2)}°`, 'ok');
+        break;
+      }
+
+      case 'SEND_KML': {
+        if (!p.kml) return;
+        try {
+          const doc = parseKmlString(p.kml, p.filename || 'api-upload.kml');
+          const existing = (this.sync.state.kmlDocs || []).filter(
+            (d) => d.fileName !== doc.fileName
+          );
+          this.sync.updateState({ kmlDocs: [...existing, doc] });
+          if (doc.lookAt) this.sync.broadcastFlyTo(doc.lookAt);
+          this.onToast?.(`API KML rendered: "${doc.name}" (${doc.geojson.features.length} features)`, 'ok');
+        } catch (err) {
+          this.onToast?.(`Incoming KML parse error: ${err.message}`, 'err');
+        }
+        break;
+      }
+
+      case 'BUILD_ORBIT': {
+        const lat = Number(p.latitude);
+        const lng = Number(p.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) {
+          this._orbitTarget = {
+            center: [lng, lat],
+            zoom: rangeToMapLibreZoom(Number(p.elevation) || 12000, lat),
+            pitch: Math.max(25, Math.min(72, Number(p.tilt) || 60)),
+            bearing: Number(p.bearing) || 0,
+            projection: 'globe',
+          };
+          this.sync.broadcastFlyTo({ ...this._orbitTarget, duration: 1800 });
+        }
+        this.onToast?.('API Orbit target built', 'ok');
+        break;
+      }
+
+      case 'START_ORBIT': {
+        const target =
+          this._orbitTarget ||
+          (Number.isFinite(Number(p.latitude)) && Number.isFinite(Number(p.longitude))
+            ? {
+                center: [Number(p.longitude), Number(p.latitude)],
+                zoom: rangeToMapLibreZoom(Number(p.elevation) || 12000, Number(p.latitude)),
+                pitch: Math.max(25, Math.min(72, Number(p.tilt) || 60)),
+              }
+            : null);
+        this.sync.updateState({ rigOrbit: { active: true, target } });
+        this.onToast?.('API 360° Orbit active across all screens', 'ok');
+        break;
+      }
+
+      case 'STOP_ORBIT': {
+        this.sync.updateState({ rigOrbit: { active: false, target: null } });
+        this.onToast?.('API Orbit stopped', 'ok');
+        break;
+      }
+
+      case 'SHOW_LOGO': {
+        const logo = extractLogoFromKml(p);
+        this.sync.updateState({ rigLogo: logo });
+        this.onToast?.('API Logo displayed on Left screen (-1)', 'ok');
+        break;
+      }
+
+      case 'CLEAN_LOGOS': {
+        this.sync.updateState({ rigLogo: null });
+        this.onToast?.('API Left-screen Logo cleared', 'ok');
+        break;
+      }
+
+      case 'SHOW_BALLOON': {
+        const balloon = extractBalloonFromKml(p);
+        this.sync.updateState({ rigBalloon: balloon });
+        this.onToast?.('API Balloon displayed on Right screen (+1)', 'ok');
+        break;
+      }
+
+      case 'CLEAN_BALLOON': {
+        this.sync.updateState({ rigBalloon: null });
+        this.onToast?.('API Right-screen Balloon cleared', 'ok');
+        break;
+      }
+
+      case 'CLEAN_VISUALIZATION': {
+        this.sync.updateState({ kmlDocs: [], selectedFeature: null });
+        this.onToast?.('API KML overlays cleared', 'ok');
+        break;
+      }
+
+      case 'RELAUNCH': {
+        const activePlanet = PLANETS[this.sync.state.planet || 'earth'] || PLANETS.earth;
+        this.sync.updateState({
+          kmlDocs: [],
+          rigLogo: null,
+          rigBalloon: null,
+          rigOrbit: { active: false, target: null },
+          selectedFeature: null,
+        });
+        this.sync.broadcastFlyTo({
+          ...activePlanet.defaultCamera,
+          duration: 1600,
+        });
+        this.onToast?.(`API Rig Relaunch — reset to ${activePlanet.resetLabel}`, 'ok');
+        break;
+      }
+    }
+  }
+
+  /**
+   * Renders authentic Liquid Galaxy slave overlays:
+   * - Logo appears on leftmost connected screen (e.g. `-1`), or on `0` when running solo.
+   * - Balloon appears on rightmost connected screen (e.g. `+1`), or on `0` when running solo.
+   */
+  renderSlaveOverlays() {
+    const screens = this.sync.getPeers().filter((p) => p.role !== 'controller');
+    const indices = screens.map((p) => p.screenIndex);
+    const minIdx = indices.length ? Math.min(...indices) : this.sync.screenIndex;
+    const maxIdx = indices.length ? Math.max(...indices) : this.sync.screenIndex;
+
+    const isLeftMost = this.sync.screenIndex === minIdx;
+    const isRightMost = this.sync.screenIndex === maxIdx;
+
+    // 1. Leftmost Screen Logo Overlay
+    if (this.logoEl) {
+      const logo = this.sync.state.rigLogo;
+      if (logo && isLeftMost) {
+        this.logoEl.classList.add('visible');
+        this.logoEl.innerHTML = `
+          ${logo.imageUrl ? `<img src="${escapeAttr(logo.imageUrl)}" alt="${escapeAttr(logo.title)}" onerror="this.style.display='none'" />` : `<span class="ms" style="font-size:28px;color:var(--m3-primary)">public</span>`}
+          <div>
+            <div class="lg-logo-title">${escapeHtml(logo.title)}</div>
+            <div class="lg-logo-sub">LG Web · Left Screen (${this.sync.screenIndex})</div>
+          </div>
+        `;
+      } else {
+        this.logoEl.classList.remove('visible');
+        this.logoEl.innerHTML = '';
+      }
+    }
+
+    // 2. Rightmost Screen HTML KML Balloon Overlay
+    if (this.balloonEl) {
+      const balloon = this.sync.state.rigBalloon;
+      if (balloon && isRightMost) {
+        this.balloonEl.classList.add('visible');
+        this.balloonEl.innerHTML = `
+          <div class="lg-balloon-head">
+            <span class="lg-balloon-badge">BALLOON · SCREEN ${this.sync.screenIndex > 0 ? '+' + this.sync.screenIndex : this.sync.screenIndex}</span>
+            <button class="icon-btn" id="btn-dismiss-balloon" title="Clear Balloon">
+              <span class="ms ms-sm">close</span>
+            </button>
+          </div>
+          <div class="lg-balloon-title">${escapeHtml(balloon.title)}</div>
+          <div class="lg-balloon-body">${balloon.html}</div>
+        `;
+        this.balloonEl
+          .querySelector('#btn-dismiss-balloon')
+          ?.addEventListener('click', () => this.sync.updateState({ rigBalloon: null }));
+      } else {
+        this.balloonEl.classList.remove('visible');
+        this.balloonEl.innerHTML = '';
+      }
+    }
+  }
+
+  /**
+   * Called in the 50ms animation tick on the authoritative screen to smoothly spin
+   * 360° around the current view when `START_ORBIT` is active.
+   */
+  tickOrbit() {
+    if (!this.sync.state.rigOrbit?.active) return;
+    if (!this.isAuthoritativeScreen() || this.camera._activeFly) return;
+
+    const cur = this.camera.localToMaster();
+    const nextBearing = ((cur.bearing + 0.55 + 180) % 360 + 360) % 360 - 180;
+    const nextCam = { ...cur, bearing: nextBearing };
+    this.camera.applyMasterCamera(nextCam);
+    this.sync.broadcastCamera(nextCam);
+    return nextCam;
+  }
+}
+
+function escapeHtml(s) {
+  return String(s || '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+}
+
+function escapeAttr(s) {
+  return escapeHtml(s).replaceAll('"', '&quot;');
+}
