@@ -1,0 +1,48 @@
+{
+  "id": "./",
+  "name": "LG Earth",
+  "short_name": "LG Earth",
+  "description": "Open-source browser-native Liquid Galaxy 3D panoramic globe for Earth, Moon & Mars with N-screen sync.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1012",
+  "theme_color": "#0e1012",
+  "categories": ["navigation", "education", "utilities"],
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "./lgweb-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "N-Screen Rig Simulator",
+      "short_name": "Rig Sim",
+      "description": "Open the multi-screen panoramic Liquid Galaxy rig simulator",
+      "url": "./rig.html",
+      "icons": [{ "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

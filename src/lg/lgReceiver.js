@@ -26,7 +26,7 @@ function sanitizeBalloonHtml(html = '') {
 export function extractLogoFromKml(payload = {}) {
   if (payload.imageUrl) {
     return {
-      title: payload.title || 'LG Web Rig',
+      title: payload.title || 'LG Earth Rig',
       imageUrl: payload.imageUrl,
     };
   }
@@ -42,7 +42,7 @@ export function extractLogoFromKml(payload = {}) {
 export function extractBalloonFromKml(payload = {}) {
   if (payload.html || payload.title) {
     return {
-      title: payload.title || 'LG Web Balloon',
+      title: payload.title || 'LG Earth Balloon',
       html: sanitizeBalloonHtml(payload.html || ''),
     };
   }
@@ -53,7 +53,7 @@ export function extractBalloonFromKml(payload = {}) {
   const rawHtml = cdataMatch ? cdataMatch[1] : plainDesc ? plainDesc[1] : '';
 
   return {
-    title: nameMatch ? nameMatch[1].trim() : 'LG Web Telemetry Balloon',
+    title: nameMatch ? nameMatch[1].trim() : 'LG Earth Telemetry Balloon',
     html: sanitizeBalloonHtml(rawHtml || 'Received KML balloon payload on rightmost screen.'),
   };
 }
@@ -267,7 +267,7 @@ export class LgRigReceiver {
           ${logo.imageUrl ? `<img src="${escapeAttr(logo.imageUrl)}" alt="${escapeAttr(logo.title)}" onerror="this.style.display='none'" />` : `<span class="ms" style="font-size:28px;color:var(--m3-primary)">public</span>`}
           <div>
             <div class="lg-logo-title">${escapeHtml(logo.title)}</div>
-            <div class="lg-logo-sub">LG Web · Left Screen (${this.sync.screenIndex})</div>
+            <div class="lg-logo-sub">LG Earth · Left Screen (${this.sync.screenIndex})</div>
           </div>
         `;
       } else {

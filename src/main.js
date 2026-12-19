@@ -1293,4 +1293,13 @@ sync.start();
 feeds.start();
 hud.refreshCoords(sync.state.camera);
 syncSkybox(sync.state.camera);
+
+// Register PWA Service Worker (top-level window only; never intercepts APIs, WS, or Vite dev HMR)
+if (
+  'serviceWorker' in navigator &&
+  window.self === window.top &&
+  window.location.protocol.startsWith('http')
+) {
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+}
 receiver.renderSlaveOverlays();

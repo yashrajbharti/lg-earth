@@ -73,7 +73,7 @@ export function initApiDialog({ sync, receiver, onToast }) {
     const ngrokJsHdr = isNgrok ? `, 'ngrok-skip-browser-warning': 'true'` : '';
 
     return {
-      curl: `# Fly all connected LG Web panoramic screens to Tokyo:
+      curl: `# Fly all connected LG Earth panoramic screens to Tokyo:
 curl -X POST ${directBase}/flyto \\
   -H "Content-Type: application/json"${ngrokCurlHdr} \\
   -d '{"latitude":35.6852,"longitude":139.7528,"elevation":4500,"tilt":64,"bearing":30}'
@@ -85,9 +85,9 @@ curl -X POST ${directBase}/send-kml${ngrokCurlHdr} \\
 # Display an HTML Balloon on the rightmost screen (+1):
 curl -X POST ${directBase}/show-balloon \\
   -H "Content-Type: application/json"${ngrokCurlHdr} \\
-  -d '{"title":"Tokyo Bay","html":"<b>Population:</b> 37M<br/>Sent via LG Web API"}'`,
+  -d '{"title":"Tokyo Bay","html":"<b>Population:</b> 37M<br/>Sent via LG Earth API"}'`,
 
-      js: `// Send commands from any Web / AI / Phone app to this LG Web rig:
+      js: `// Send commands from any Web / AI / Phone app to this LG Earth rig:
 await fetch('${directBase}/flyto', {
   method: 'POST',
   headers: { 'Content-Type': 'application/json'${ngrokJsHdr} },
@@ -343,7 +343,7 @@ curl -X POST ${directBase}/exec \\
     try {
       const snippets = buildSnippets();
       await navigator.clipboard.writeText(snippets[activeSnippetTab] || '');
-      onToast?.('Copied LG Web API snippet', 'ok');
+      onToast?.('Copied LG Earth API snippet', 'ok');
     } catch {
       onToast?.('Clipboard unavailable', 'warn');
     }
@@ -371,7 +371,7 @@ curl -X POST ${directBase}/exec \\
   document.getElementById('btn-sim-logo')?.addEventListener('click', () => {
     const payload = {
       title: 'Liquid Galaxy Web Rig',
-      kml: `<kml><Document><ScreenOverlay><name>LG Web Mission Control</name></ScreenOverlay></Document></kml>`,
+      kml: `<kml><Document><ScreenOverlay><name>LG Earth Mission Control</name></ScreenOverlay></Document></kml>`,
     };
     fireIncomingTest('show-logo', payload, 'SHOW_LOGO', payload);
   });

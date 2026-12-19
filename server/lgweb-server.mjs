@@ -23,8 +23,10 @@ const MIME = {
   '.mjs': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.ico': 'image/x-icon',
   '.kml': 'application/vnd.google-earth.kml+xml',
 };
 
@@ -42,7 +44,12 @@ const server = http.createServer(async (req, res) => {
   const safePath = path.normalize(path.join(DIST_DIR, relPath));
   if (safePath.startsWith(DIST_DIR) && fs.existsSync(safePath) && fs.statSync(safePath).isFile()) {
     const ext = path.extname(safePath).toLowerCase();
-    res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream' });
+    const base = path.basename(safePath).toLowerCase();
+    const headers = { 'Content-Type': MIME[ext] || 'application/octet-stream' };
+    if (base === 'sw.js' || ext === '.webmanifest' || ext === '.html') {
+      headers['Cache-Control'] = 'no-cache';
+    }
+    res.writeHead(200, headers);
     fs.createReadStream(safePath).pipe(res);
     return;
   }
@@ -50,11 +57,11 @@ const server = http.createServer(async (req, res) => {
   res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(
     JSON.stringify({
-      name: 'LGWeb Virtual Liquid Galaxy Rig Server',
+      name: 'LG Earth Virtual Liquid Galaxy Rig Server',
       status: 'listening',
       httpApiBase: `http://localhost:${PORT}/api/lg-connection`,
       wsEndpoint: `ws://localhost:${PORT}/lgws`,
-      note: 'Run `npm run build` to also serve the LGWeb 3D web screens directly from this port.',
+      note: 'Run `npm run build` to also serve the LG Earth 3D web screens directly from this port.',
     })
   );
 });

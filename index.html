@@ -3,12 +3,18 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>LG Web — Liquid Galaxy 3D Panoramic Web</title>
+    <title>LG Earth — Liquid Galaxy 3D Panoramic Web</title>
     <meta name="theme-color" content="#0e1012" />
-    <link rel="icon" type="image/svg+xml" sizes="any" href="./favicon.svg?v=3" />
-    <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=3" />
-    <link rel="shortcut icon" href="./favicon.ico?v=3" />
-    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=3" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="LG Earth" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" sizes="any" href="./favicon.svg?v=4" />
+    <link rel="icon" type="image/png" sizes="64x64" href="./favicon-64.png?v=4" />
+    <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=4" />
+    <link rel="shortcut icon" href="./favicon.ico?v=4" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=4" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -54,7 +60,7 @@
             <span class="ge-logo-badge" aria-hidden="true">
               <img src="./lgweb-logo.svg" alt="" width="34" height="34" draggable="false" />
             </span>
-            <span class="ge-brand-name">LG Web</span>
+            <span class="ge-brand-name">LG Earth</span>
             <span class="ge-brand-tag" id="header-screen-badge">CENTER · 0</span>
           </button>
 
@@ -259,7 +265,7 @@
           <a class="m3-pill-btn hide-mobile" id="btn-rig-sim" href="./rig.html" draggable="false" title="Open scalable N-Screen Rig Simulator (3, 5, 7, 27+)">
             <span class="ms ms-sm">view_week</span><span class="btn-label-desktop">Rig Sim</span>
           </a>
-          <button class="m3-pill-btn" id="btn-open-api" title="Open LG Web Incoming Rig API Console & Starter Docs">
+          <button class="m3-pill-btn" id="btn-open-api" title="Open LG Earth Incoming Rig API Console & Starter Docs">
             <span class="m3-status-dot warn"></span><span class="ms ms-sm">api</span><span class="btn-label-desktop">Rig API</span>
           </button>
         </div>
@@ -541,9 +547,9 @@
       <div class="m3-dialog" role="dialog" aria-labelledby="api-dialog-title">
         <div class="m3-dialog-head">
           <div>
-            <h2 id="api-dialog-title">LG Web Rig API Receiver</h2>
+            <h2 id="api-dialog-title">LG Earth Rig API Receiver</h2>
             <p>
-              <strong>LG Web is the Liquid Galaxy rig.</strong> Point any Flutter controller, GSoC app, AI agent,
+              <strong>LG Earth is the Liquid Galaxy rig.</strong> Point any Flutter controller, GSoC app, AI agent,
               or <code>curl</code> script at <code>/api/lg-connection/*</code> (port <code>5173</code> in dev,
               <code>3000</code> with <code>npm run server</code>) to drive all connected Chrome screens.
             </p>
@@ -564,7 +570,7 @@
                 <span class="feed-pill live" id="api-qr-channel">panoglobe-sync-v1</span>
               </div>
               <div class="lg-qr-desc">
-                Scan with the LG Web Phone Controller app (paste your <code>ngrok</code> HTTPS or LAN URL below).
+                Scan with the LG Web 2.0 Phone Controller app (paste your <code>ngrok</code> HTTPS or LAN URL below).
               </div>
               <div class="ws-row">
                 <input

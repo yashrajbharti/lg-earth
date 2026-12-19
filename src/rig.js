@@ -518,3 +518,7 @@ function tickRigKeyboard(now) {
   }
 }
 requestAnimationFrame(tickRigKeyboard);
+
+if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).catch(() => {});
+}

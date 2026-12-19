@@ -790,14 +790,14 @@ export function initHud({
         break;
       case 'api-sim-logo':
         sync.updateState({
-          rigLogo: { title: 'LG Web Virtual Rig', imageUrl: '' },
+          rigLogo: { title: 'LG Earth Virtual Rig', imageUrl: '' },
         });
         onToast?.('Displayed Logo overlay on Leftmost Screen (-1)', 'ok');
         break;
       case 'api-sim-balloon':
         sync.updateState({
           rigBalloon: {
-            title: 'LG Web Rig Telemetry',
+            title: 'LG Earth Rig Telemetry',
             html: '<b>Mode:</b> Web Liquid Galaxy Replacement<br/><b>Screen:</b> Rightmost Slave (+1)<br/><b>API:</b> Listening on <code>/api/lg-connection/*</code>',
           },
         });
@@ -1325,7 +1325,7 @@ export function initHud({
     const planetThemes = getThemesForPlanet(planetId);
     const planetPresets = getActivePresets(planetId);
 
-    document.title = `LG Web — Liquid Galaxy 3D ${pMeta.label}`;
+    document.title = `LG Earth — Liquid Galaxy 3D ${pMeta.label}`;
     if (planetActiveLabel) planetActiveLabel.textContent = pMeta.label;
     if (themesSectionTitle) themesSectionTitle.textContent = pMeta.stylesTitle;
     if (destSectionTitle) destSectionTitle.textContent = pMeta.destTitle;

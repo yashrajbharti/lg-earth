@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./public/lgweb-logo.svg" alt="LG Web logo" width="76" height="76" />
+  <img src="./public/lgweb-logo.svg" alt="LG Earth logo" width="76" height="76" />
 </p>
 
-<h1 align="center">LG Web</h1>
+<h1 align="center">LG Earth</h1>
 
 <p align="center">
   <strong>Open-source, browser-native Liquid Galaxy 3D panoramic rig replacement &amp; starter template.</strong><br/>
@@ -11,11 +11,11 @@
 
 ---
 
-## What is LG Web?
+## What is LG Earth?
 
-**LG Web** replaces a physical Linux/Google Earth Liquid Galaxy hardware cluster with pure web standards (**MapLibre GL JS v5**, **deck.gl**, **WebGL**, **BroadcastChannel**, and **WebSockets**).
+**LG Earth** replaces a physical Linux/Google Earth Liquid Galaxy hardware cluster with pure web standards (**MapLibre GL JS v5**, **deck.gl**, **WebGL**, **BroadcastChannel**, and **WebSockets**).
 
-Instead of SSHing out to a physical rig, **LG Web _is_ the Liquid Galaxy rig**: point any existing Flutter controller, GSoC project, AI agent, or `curl` script at `/api/lg-connection/*` and every linked browser tab or display synchronizes in real time.
+Instead of SSHing out to a physical rig, **LG Earth _is_ the Liquid Galaxy rig**: point any existing Flutter controller, [LG Web 2.0](https://github.com/yashrajbharti/lg-web-2.0), GSoC project, AI agent, or `curl` script at `/api/lg-connection/*` and every linked browser tab or display synchronizes in real time.
 
 ---
 
@@ -78,7 +78,7 @@ http://127.0.0.1:5173/?ws=ws://127.0.0.1:3000/lgws
 
 Using **ngrok** gives you an instant public **`https://`** URL that serves the frontend, the `/api/lg-connection/*` REST API, and automatic **`wss://`** WebSocket sync across remote laptops, tablets, phones, and Flutter apps.
 
-### 1. Start LG Web Locally
+### 1. Start LG Earth Locally
 ```bash
 npm run build
 npm run server
@@ -198,7 +198,7 @@ curl -X POST http://localhost:3000/api/lg-connection/flyto \
 # Display an HTML balloon on the rightmost screen (+1)
 curl -X POST http://localhost:3000/api/lg-connection/show-balloon \
   -H "Content-Type: application/json" \
-  -d '{"title":"Tokyo Bay","html":"<b>Mode:</b> LG Web Rig<br/><b>Screens:</b> Synced"}'
+  -d '{"title":"Tokyo Bay","html":"<b>Mode:</b> LG Earth Rig<br/><b>Screens:</b> Synced"}'
 
 # Execute a legacy LG SSH/shell LookAt command
 curl -X POST http://localhost:3000/api/lg-connection/exec \
@@ -239,7 +239,7 @@ curl -X POST http://localhost:3000/api/lg-connection/exec \
 ## Project Structure
 
 ```text
-├── index.html                      # Main LG Web 3D app & M3 Expressive HUD
+├── index.html                      # Main LG Earth 3D app & M3 Expressive HUD
 ├── rig.html                        # Scalable N-Screen Panoramic Rig Simulator (2..27)
 ├── public/                         # SVG logo & full favicon set
 ├── server/
