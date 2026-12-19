@@ -1,4 +1,5 @@
 import { SyncEngine } from './sync/SyncEngine.js';
+import { KeyboardNavigator } from './camera/KeyboardNavigator.js';
 import { FLY_PRESETS } from './ui/hud.js';
 import { THEMES, getThemesForPlanet, getPlanetForTheme } from './map/mapStyle.js';
 import { PLANETS, MOON_PRESETS, MARS_PRESETS } from './map/planetaryData.js';
@@ -50,7 +51,10 @@ const lastThemeByPlanet = {
 };
 
 document.getElementById('rig-channel-label').textContent = `CHANNEL: ${channelName}`;
-createAutoMarquee(document.getElementById('rig-footer-msg'), { speedPxPerSec: 44, gapPx: 48 });
+const footerMarquee = createAutoMarquee(document.getElementById('rig-footer-msg'), {
+  speedPxPerSec: 44,
+  gapPx: 48,
+});
 
 function getRigPresets(planetId = currentPlanet) {
   if (planetId === 'moon') return MOON_PRESETS.slice(0, 4);
@@ -431,6 +435,7 @@ document.getElementById('rig-popout').addEventListener('click', () => {
   const w = Math.max(360, Math.floor(availW / cols));
   const h = Math.max(480, Math.floor(availH * 0.85));
 
+  let blocked = 0;
   indices.forEach((idx, i) => {
     const u = new URL('./index.html', window.location.href);
     u.searchParams.set('screen', String(idx));
@@ -439,12 +444,18 @@ document.getElementById('rig-popout').addEventListener('click', () => {
     u.searchParams.set('theme', currentTheme);
     u.searchParams.set('channel', channelName);
     if (wsUrl) u.searchParams.set('ws', wsUrl);
-    window.open(
+    const win = window.open(
       u.toString(),
       `lgweb-pop-${idx}`,
       `popup,width=${w},height=${h},left=${(i % cols) * w},top=${40 + Math.floor(i / cols) * 60}`
     );
+    if (!win) blocked++;
   });
+  if (blocked > 0) {
+    footerMarquee.setText(
+      `Browser blocked ${blocked} of ${screenCount} popup windows — allow pop-ups for this site in the address bar, then click Pop Out again to open all ${screenCount} screens together.`
+    );
+  }
 });
 
 sync.on('state', ({ state, patch }) => {
@@ -469,3 +480,41 @@ sync.on('peers', (peers) => {
   const screens = peers.filter((p) => p.role !== 'controller');
   peerPill.textContent = `${screens.length} ${screens.length === 1 ? 'SCREEN' : 'SCREENS'} LINKED`;
 });
+
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (themeWrap?.classList.contains('open')) return;
+  if (sync.state.selectedFeature || sync.state.rigBalloon) {
+    sync.updateState({ selectedFeature: null, rigBalloon: null });
+  }
+});
+
+// Smooth 60 FPS Keyboard Flight directly from the Rig Simulator window across all N panes
+const rigKbNav = new KeyboardNavigator({
+  onEngage: () => {
+    if (sync.state.rigOrbit?.active) {
+      sync.updateState({ rigOrbit: { active: false, target: null, label: null, sourceId: null } });
+    }
+  },
+  onSnapNorth: () => {
+    sync.broadcastFlyTo({ ...sync.state.camera, bearing: 0, duration: 550 });
+  },
+  onToggleTilt: () => {
+    const cur = sync.state.camera;
+    const is3d = (cur?.pitch || 0) > 10;
+    sync.broadcastFlyTo({ ...cur, pitch: is3d ? 0 : 55, duration: 600 });
+  },
+});
+
+let lastRigKbFrame = performance.now();
+function tickRigKeyboard(now) {
+  requestAnimationFrame(tickRigKeyboard);
+  const dt = Math.min((now - lastRigKbFrame) / 1000, 0.1);
+  lastRigKbFrame = now;
+  if (!rigKbNav.hasActiveMotion()) return;
+  const nextCam = rigKbNav.step(sync.state.camera, dt);
+  if (nextCam) {
+    sync.broadcastCamera(nextCam, true);
+  }
+}
+requestAnimationFrame(tickRigKeyboard);

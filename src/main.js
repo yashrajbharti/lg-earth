@@ -4,6 +4,7 @@ import { MapLibreOverlay } from '@deck.gl/maplibre';
 
 import { SyncEngine } from './sync/SyncEngine.js';
 import { PanoramicCamera } from './camera/PanoramicCamera.js';
+import { KeyboardNavigator } from './camera/KeyboardNavigator.js';
 import {
   THEMES,
   getMapStyleForTheme,
@@ -22,12 +23,14 @@ import { StarfieldSkybox } from './map/starfieldSkybox.js';
 import { FeedManager } from './feeds/FeedManager.js';
 import { cablesToGeoJSON } from './feeds/cables.js';
 import { buildDeckLayers } from './layers/deckLayers.js';
-import { parseUploadedGeoFile, parseKmlString } from './kml/kmlParser.js';
+import {
+  parseUploadedGeoFile,
+  parseKmlString,
+} from './kml/kmlParser.js';
 import { SAMPLE_KMLS } from './kml/sampleKml.js';
 import { LgRigReceiver } from './lg/lgReceiver.js';
 import { initApiDialog } from './ui/apiDialog.js';
 import { initHud } from './ui/hud.js';
-import { renderInspector } from './ui/inspector.js';
 import { StreetViewViewer } from './streetview/StreetViewViewer.js';
 import {
   PANORAMAX_MVT_TILES,
@@ -107,6 +110,7 @@ const map = new maplibregl.Map({
   bearing: sync.state.camera.bearing,
   pitch: sync.state.camera.pitch,
   maxPitch: 82,
+  keyboard: false,
   antialias: true,
   attributionControl: !isEmbedded && screenIndex === 0,
 });
@@ -147,6 +151,7 @@ const receiver = new LgRigReceiver({
   camera: panoCamera,
   onToast: showToast,
   onCommandLog: (logs) => apiDialog?.refreshLogs(logs),
+  onOrbitFeature: (opts) => startOrbitAround(opts),
 });
 
 apiDialog = initApiDialog({
@@ -157,7 +162,6 @@ apiDialog = initApiDialog({
 
 // 5. Live Public Data Feeds + GPU deck.gl Overlay
 const feeds = new FeedManager();
-const inspectorEl = document.getElementById('inspector-card');
 let pulsePhase = 0;
 let styleReady = false;
 
@@ -166,8 +170,11 @@ const deckOverlay = new MapLibreOverlay({
   layers: [],
 });
 
+let lastPickAt = 0;
+
 function handlePick(feature) {
-  sync.updateState({ selectedFeature: feature });
+  lastPickAt = Date.now();
+  sync.updateState({ selectedFeature: feature, rigBalloon: null });
 }
 
 function updateDeckOverlay() {
@@ -470,6 +477,15 @@ function syncPlanetaryLandmarksLayer() {
 // ---------- Tokenless Panoramax Street View Coverage Overlay & 360° Viewer ----------
 let streetCoverageOn = false;
 let streetViewRequestSeq = 0;
+let streetViewAbort = null;
+
+function cancelStreetViewLoad() {
+  streetViewRequestSeq++;
+  if (streetViewAbort) {
+    streetViewAbort.abort();
+    streetViewAbort = null;
+  }
+}
 
 function syncStreetCoverageLayer() {
   if (!styleReady) return;
@@ -549,15 +565,19 @@ const streetViewer = new StreetViewViewer(document.getElementById('streetview-ro
     sync.broadcastStreetView(view);
   },
   onStep: async (_dir, href) => {
+    cancelStreetViewLoad();
+    const seq = streetViewRequestSeq;
+    const ctrl = new AbortController();
+    streetViewAbort = ctrl;
     streetViewer.showLoading('Stepping along street…');
     try {
-      const nextItem = await fetchPanoramaxItemByHref(href);
+      const nextItem = await fetchPanoramaxItemByHref(href, { timeoutMs: 4500, signal: ctrl.signal });
+      if (seq !== streetViewRequestSeq || ctrl.signal.aborted) return;
       if (!nextItem) {
         streetViewer.hideLoading();
         showToast('Reached the end of this street sequence', 'warn');
         return;
       }
-      // Preserve current user look-around yaw/pitch/fov as they step down the road
       const curView = streetViewer.view;
       const merged = { ...nextItem, yaw: curView.yaw, pitch: curView.pitch, fov: curView.fov };
       sync.updateState({ streetView: merged });
@@ -572,14 +592,19 @@ const streetViewer = new StreetViewViewer(document.getElementById('streetview-ro
         true
       );
     } catch {
+      if (seq !== streetViewRequestSeq) return;
       streetViewer.hideLoading();
       showToast('Unable to load next street photo', 'warn');
     }
   },
   onExit: () => {
+    cancelStreetViewLoad();
+    streetViewer.close();
     sync.updateState({ streetView: null });
   },
   onLoadError: (msg) => {
+    cancelStreetViewLoad();
+    streetViewer.close();
     sync.updateState({ streetView: null });
     showToast(msg, 'warn');
   },
@@ -589,11 +614,19 @@ let lastPreloadedSv = null;
 
 async function enterStreetViewAt(lng, lat, { pictureId = null, collectionId = null } = {}) {
   if ((sync.state.planet || 'earth') !== 'earth') return;
-  const seq = ++streetViewRequestSeq;
+  cancelStreetViewLoad();
+  const seq = streetViewRequestSeq;
+  const ctrl = new AbortController();
+  streetViewAbort = ctrl;
+
   streetViewer.showLoading('Finding nearest 360° Street View…');
 
-  const candidates = await findStreetViewCandidates(lng, lat, { pictureId, collectionId });
-  if (seq !== streetViewRequestSeq) return;
+  const candidates = await findStreetViewCandidates(lng, lat, {
+    pictureId,
+    collectionId,
+    signal: ctrl.signal,
+  });
+  if (seq !== streetViewRequestSeq || ctrl.signal.aborted) return;
 
   if (!candidates.length) {
     streetViewer.close();
@@ -601,13 +634,13 @@ async function enterStreetViewAt(lng, lat, { pictureId = null, collectionId = nu
     return;
   }
 
-  streetViewer.showLoading('Loading verified street panorama…');
-  const verified = await streetViewer.pickVerifiedCandidate(candidates);
-  if (seq !== streetViewRequestSeq) return;
+  streetViewer.showLoading('Loading street panorama…');
+  const verified = await streetViewer.pickVerifiedCandidate(candidates, { signal: ctrl.signal });
+  if (seq !== streetViewRequestSeq || ctrl.signal.aborted) return;
 
   if (!verified) {
     streetViewer.close();
-    showToast('Nearby street photos failed to load — try another blue road', 'warn');
+    showToast('Nearby street photos timed out — try another glowing blue road', 'warn');
     return;
   }
 
@@ -625,8 +658,9 @@ async function enterStreetViewAt(lng, lat, { pictureId = null, collectionId = nu
     true
   );
   const distNote = Number.isFinite(item.distanceM) && item.distanceM > 0 ? ` · ${item.distanceM}m away` : '';
+  const typeNote = verified.corsOk && item.is360 ? '360°' : 'Flat Photo';
   showToast(
-    `${item.provider} ${item.is360 ? '360°' : 'Street Photo'}${distNote}${item.captureDate ? ` · ${item.captureDate}` : ''}`,
+    `${item.provider} ${typeNote}${distNote}${item.captureDate ? ` · ${item.captureDate}` : ''}`,
     'ok'
   );
 }
@@ -732,10 +766,18 @@ map.on('click', (e) => {
     'panoearth-kml-fill',
     'panoglobe-cables-core',
   ].filter((id) => Boolean(map.getLayer(id)));
-  if (!queryLayers.length) return;
-
-  const hits = map.queryRenderedFeatures(e.point, { layers: queryLayers });
-  if (!hits.length) return;
+  const hits = queryLayers.length ? map.queryRenderedFeatures(e.point, { layers: queryLayers }) : [];
+  if (!hits.length) {
+    // Dismiss open Knowledge Card when clicking empty globe space (wait 1 tick so deck.gl picks win)
+    if (sync.state.selectedFeature) {
+      setTimeout(() => {
+        if (sync.state.selectedFeature && Date.now() - lastPickAt > 120) {
+          sync.updateState({ selectedFeature: null });
+        }
+      }, 20);
+    }
+    return;
+  }
   const hit = hits[0];
 
   if (hit.layer.id === 'lgweb-planetary-points') {
@@ -759,11 +801,13 @@ map.on('click', (e) => {
     });
   } else if (hit.layer.id.startsWith('panoearth-kml')) {
     const p = hit.properties || {};
-    const docPm = (sync.state.kmlDocs || [])
-      .flatMap((d) => d.placemarks || [])
-      .find((pm) => pm.id === p.id);
+    const ownerDoc = (sync.state.kmlDocs || []).find((d) =>
+      (d.placemarks || []).some((pm) => pm.id === p.id)
+    );
+    const docPm = ownerDoc?.placemarks?.find((pm) => pm.id === p.id);
     handlePick({
       type: 'kml',
+      docId: ownerDoc?.id || null,
       id: p.id,
       name: p.name || 'KML Feature',
       description: p.description || '',
@@ -831,6 +875,39 @@ function exportActiveKml() {
   showToast(`Exported ${a.download}`, 'ok');
 }
 
+function startOrbitAround({ label, sourceId = null, lookAt = null, speedDegPerSec = null } = {}) {
+  const curOrbit = sync.state.rigOrbit;
+  // Clicking Orbit on the already-orbiting KML/placemark (or its inspector card) toggles it cleanly OFF
+  if (
+    curOrbit?.active &&
+    ((sourceId && curOrbit.sourceId === sourceId) || (label && curOrbit.label === label))
+  ) {
+    sync.updateState({ rigOrbit: { active: false, target: null, label: null, sourceId: null } });
+    showToast(`Stopped 360° orbit (${label || 'KML'})`, 'info');
+    return;
+  }
+
+  const baseCam = lookAt || panoCamera.localToMaster();
+  const center = baseCam?.center || sync.state.camera.center;
+  const zoom = Number.isFinite(baseCam?.zoom) ? Math.max(4.5, baseCam.zoom) : Math.max(10.5, sync.state.camera.zoom);
+  const pitch = Math.max(54, Math.min(72, Number(baseCam?.pitch) || 60));
+  const bearing = Number(baseCam?.bearing) || 0;
+  const target = { center, zoom, pitch, bearing, projection: 'globe' };
+  const speed = Number(speedDegPerSec) || Number(curOrbit?.speedDegPerSec) || 14;
+
+  sync.updateState({
+    rigOrbit: {
+      active: true,
+      label: label || '360° KML Orbit',
+      sourceId: sourceId || label || 'kml-orbit',
+      speedDegPerSec: speed,
+      target,
+    },
+  });
+  sync.broadcastFlyTo({ ...target, duration: 1500 });
+  showToast(`360° Orbit started around ${label || 'target'} across all screens`, 'ok');
+}
+
 // Opens one additional synced panoramic screen tab with the next free LG slot (+1, -1, +2, -2, ...)
 function addNextScreenTab() {
   const nextIdx = sync.getNextAvailableScreenIndex();
@@ -866,6 +943,7 @@ const hud = initHud({
   onImportFiles: importGeoFiles,
   onLoadSampleKml: loadSampleKml,
   onExportActiveKml: exportActiveKml,
+  onOrbitKml: startOrbitAround,
   onSelectKmlPlacemark: (pm) => {
     handlePick({ type: 'kml', ...pm });
     if (pm.lookAt) sync.broadcastFlyTo(pm.lookAt);
@@ -967,6 +1045,7 @@ function applyThemeChange(nextThemeId) {
 }
 
 sync.on('camera', (masterCam) => {
+  orbitResumeAt = Date.now() + 2200;
   panoCamera.applyMasterCamera(masterCam);
   hud.refreshCoords(masterCam);
   syncSkybox(masterCam);
@@ -1054,16 +1133,6 @@ sync.on('state', ({ state, patch }) => {
       streetViewer.close();
     }
   }
-  if (patch.selectedFeature !== undefined && !isEmbedded) {
-    renderInspector(inspectorEl, state.selectedFeature, {
-      onClose: () => sync.updateState({ selectedFeature: null }),
-      onFlyTo: (target) => sync.broadcastFlyTo(target),
-      onPinToRightScreen: (title, html) => {
-        sync.updateState({ rigBalloon: { title, html } });
-        showToast('Pinned Balloon to rightmost panoramic screen (+1)', 'ok');
-      },
-    });
-  }
   hud.refreshUi();
   updateDeckOverlay();
 });
@@ -1125,16 +1194,31 @@ setInterval(() => {
   if (sync.state.layers.earthquakes && feeds.earthquakes.length > 0) {
     updateDeckOverlay();
   }
-
-  // API-triggered 360° Orbit (`start-orbit`)
-  const orbitCam = receiver.tickOrbit();
-  if (orbitCam) {
-    hud.refreshCoords(orbitCam);
-    syncSkybox(orbitCam);
-  }
 }, 50);
 
-// Silky 60 FPS delta-time Auto-Orbit (~4.2°/sec at global zoom; yields on drag/zoom & pauses at street zoom)
+// Smooth 60 FPS Google Earth–style keyboard flight controller (Arrows/WASD/Q/E/Shift/+/-/N/T)
+const kbNav = new KeyboardNavigator({
+  isBlocked: () => Boolean(sync.state.streetView?.active),
+  onEngage: () => {
+    lastUserInteractAt = Date.now();
+    orbitResumeAt = Date.now() + 2600;
+    panoCamera.cancelFly();
+    if (sync.state.rigOrbit?.active) {
+      sync.updateState({ rigOrbit: { active: false, target: null, label: null, sourceId: null } });
+    }
+  },
+  onSnapNorth: () => {
+    const cur = panoCamera.localToMaster();
+    sync.broadcastFlyTo({ ...cur, bearing: 0, duration: 550 });
+  },
+  onToggleTilt: () => {
+    const cur = panoCamera.localToMaster();
+    const is3d = (cur.pitch || 0) > 10;
+    sync.broadcastFlyTo({ ...cur, pitch: is3d ? 0 : 55, duration: 600 });
+  },
+});
+
+// Silky 60 FPS delta-time loop for Keyboard Flight, KML/API 360° Orbit, and gentle Auto-Rotate
 let lastOrbitFrame = performance.now();
 let lastHudCoordTick = 0;
 
@@ -1143,10 +1227,40 @@ function tickAutoOrbit(now) {
   const dt = Math.min((now - lastOrbitFrame) / 1000, 0.1);
   lastOrbitFrame = now;
 
+  // 1. Continuous 60 FPS Keyboard Flight (Arrows / WASD / Q/E / Shift+Arrows / +/-)
+  if (kbNav.hasActiveMotion() && !sync.state.streetView?.active) {
+    const cur = panoCamera.localToMaster();
+    const nextCam = kbNav.step(cur, dt);
+    if (nextCam) {
+      orbitResumeAt = Date.now() + 2600;
+      panoCamera.applyMasterCamera(nextCam);
+      sync.broadcastCamera(nextCam);
+      syncSkybox(nextCam);
+      if (now - lastHudCoordTick >= 60) {
+        lastHudCoordTick = now;
+        hud.refreshCoords(nextCam);
+      }
+      return;
+    }
+  }
+
+  // 2. Active KML / API 360° Rig Orbit (runs smoothly at 60 FPS around any landmark or city!)
+  if (sync.state.rigOrbit?.active && !sync.state.streetView?.active) {
+    const orbitCam = receiver.tickOrbit(dt);
+    if (orbitCam) {
+      syncSkybox(orbitCam);
+      if (now - lastHudCoordTick >= 80) {
+        lastHudCoordTick = now;
+        hud.refreshCoords(orbitCam);
+      }
+    }
+    return;
+  }
+
+  // 3. Gentle planetary Auto-Rotate at global zoom
   if (
     !sync.state.fx.autoOrbit ||
     !receiver.isAuthoritativeScreen() ||
-    sync.state.rigOrbit?.active ||
     sync.state.streetView?.active ||
     streetCoverageOn ||
     panoCamera._activeFly ||

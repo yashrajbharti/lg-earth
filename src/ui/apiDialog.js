@@ -1,5 +1,6 @@
 import { getSampleKmlsForPlanet } from '../kml/sampleKml.js';
 import { PLANETS } from '../map/planetaryData.js';
+import { renderQrSvg } from './qrCode.js';
 
 /**
  * Material 3 Expressive **LGWeb Rig API Receiver & Starter Template Console**.
@@ -16,45 +17,197 @@ export function initApiDialog({ sync, receiver, onToast }) {
   const logListEl = document.getElementById('api-log-list');
   const snippetEl = document.getElementById('api-snippet-box');
   const execInput = document.getElementById('api-exec-input');
+  const qrBoxEl = document.getElementById('api-qr-box');
+  const qrUrlInput = document.getElementById('api-qr-url-input');
+  const qrChannelEl = document.getElementById('api-qr-channel');
+  const qrHintsEl = document.getElementById('api-qr-hints');
   let activeSnippetTab = 'curl';
   let serverOnline = false;
+  let detectedLanIps = [];
 
+  const QR_URL_STORAGE_KEY = 'lgweb.controllerRigUrl';
   const apiBase = `${window.location.origin}/api/lg-connection`;
-  const directBase = apiBase;
 
-  const SNIPPETS = {
-    curl: `# Fly all connected LG Web panoramic screens to Tokyo:
+  function isLocalhostUrl(urlStr) {
+    try {
+      const h = new URL(urlStr).hostname.toLowerCase();
+      return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '0.0.0.0';
+    } catch {
+      return false;
+    }
+  }
+
+  function normalizeOriginInput(raw) {
+    const trimmed = String(raw || '').trim().replace(/\/+$/, '');
+    if (!trimmed) return window.location.origin;
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    return `https://${trimmed}`;
+  }
+
+  function getActivePublicOrigin() {
+    if (qrUrlInput && qrUrlInput.value.trim()) {
+      return normalizeOriginInput(qrUrlInput.value);
+    }
+    const saved = (() => {
+      try {
+        return localStorage.getItem(QR_URL_STORAGE_KEY) || '';
+      } catch {
+        return '';
+      }
+    })();
+    if (saved) return normalizeOriginInput(saved);
+    return window.location.origin;
+  }
+
+  function buildQrPayloadString() {
+    const url = getActivePublicOrigin();
+    const channel = sync.channelName || 'panoglobe-sync-v1';
+    return JSON.stringify({ url, channel });
+  }
+
+  function buildSnippets() {
+    const origin = getActivePublicOrigin();
+    const directBase = `${origin}/api/lg-connection`;
+    const isNgrok = origin.toLowerCase().includes('ngrok');
+    const ngrokCurlHdr = isNgrok ? ` \\\n  -H "ngrok-skip-browser-warning: true"` : '';
+    const ngrokJsHdr = isNgrok ? `, 'ngrok-skip-browser-warning': 'true'` : '';
+
+    return {
+      curl: `# Fly all connected LG Web panoramic screens to Tokyo:
 curl -X POST ${directBase}/flyto \\
-  -H "Content-Type: application/json" \\
+  -H "Content-Type: application/json"${ngrokCurlHdr} \\
   -d '{"latitude":35.6852,"longitude":139.7528,"elevation":4500,"tilt":64,"bearing":30}'
 
 # Push a KML file (multipart, drop-in lg-server compatible):
-curl -X POST ${directBase}/send-kml \\
+curl -X POST ${directBase}/send-kml${ngrokCurlHdr} \\
   -F "file=@tour.kml" -F "filename=tour"
 
 # Display an HTML Balloon on the rightmost screen (+1):
 curl -X POST ${directBase}/show-balloon \\
-  -H "Content-Type: application/json" \\
+  -H "Content-Type: application/json"${ngrokCurlHdr} \\
   -d '{"title":"Tokyo Bay","html":"<b>Population:</b> 37M<br/>Sent via LG Web API"}'`,
 
-    js: `// Send commands from any Web / AI / Node app to this LG Web rig:
+      js: `// Send commands from any Web / AI / Phone app to this LG Web rig:
 await fetch('${directBase}/flyto', {
   method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
+  headers: { 'Content-Type': 'application/json'${ngrokJsHdr} },
   body: JSON.stringify({
-    latitude: 28.613, longitude: -17.868,
-    elevation: 18000, tilt: 58, bearing: 24
+    latitude: 18.4637, longitude: 73.8683,
+    elevation: 3500, tilt: 60, bearing: 22
   })
 });`,
 
-    ssh: `# Legacy Liquid Galaxy SSH shell command syntax via /exec:
+      ssh: `# Legacy Liquid Galaxy SSH shell command syntax via /exec:
 curl -X POST ${directBase}/exec \\
-  -H "Content-Type: application/json" \\
+  -H "Content-Type: application/json"${ngrokCurlHdr} \\
   -d '{"command":"echo \\"flytoview=<LookAt><longitude>0.62</longitude><latitude>41.6176</latitude><range>15000</range><tilt>58</tilt><heading>15</heading></LookAt>\\" > /tmp/query.txt"}'`,
-  };
+    };
+  }
+
+  function renderQrCard() {
+    const channel = sync.channelName || 'panoglobe-sync-v1';
+    if (qrChannelEl) qrChannelEl.textContent = channel;
+
+    const url = getActivePublicOrigin();
+    const payload = buildQrPayloadString();
+
+    if (qrBoxEl) {
+      try {
+        qrBoxEl.innerHTML = renderQrSvg(payload);
+      } catch {
+        qrBoxEl.innerHTML = `<span class="ms" style="color:#0e1012;font-size:28px;">qr_code_2</span>`;
+      }
+    }
+
+    if (qrHintsEl) {
+      const local = isLocalhostUrl(url);
+      const lanIp = detectedLanIps[0] || '';
+      const port = window.location.port || '3000';
+      const lanChips = [];
+      if (lanIp) {
+        const curLan = `http://${lanIp}:${port}`;
+        if (url !== curLan) {
+          lanChips.push(
+            `<button type="button" class="m3-chip-btn lg-qr-quick" data-qr-preset="${curLan}">Use LAN :${port}</button>`
+          );
+        }
+        if (port !== '3000') {
+          const prodLan = `http://${lanIp}:3000`;
+          if (url !== prodLan) {
+            lanChips.push(
+              `<button type="button" class="m3-chip-btn lg-qr-quick" data-qr-preset="${prodLan}">LAN :3000</button>`
+            );
+          }
+        }
+      }
+
+      if (local) {
+        qrHintsEl.innerHTML = `
+          <span class="lg-qr-warn">Phones can’t reach localhost — paste your <code>ngrok</code> HTTPS URL or pick LAN IP.</span>
+          ${lanChips.join('')}
+        `;
+      } else {
+        const isHttps = url.startsWith('https://');
+        qrHintsEl.innerHTML = `
+          <span class="lg-qr-ok">Ready to scan · ${isHttps ? 'HTTPS + wss:// + CORS enabled' : 'LAN HTTP + ws:// enabled'}</span>
+          ${lanChips.join('')}
+        `;
+      }
+    }
+  }
+
+  // Initialize QR URL input from saved override or non-localhost origin
+  if (qrUrlInput) {
+    const saved = (() => {
+      try {
+        return localStorage.getItem(QR_URL_STORAGE_KEY) || '';
+      } catch {
+        return '';
+      }
+    })();
+    qrUrlInput.value = !isLocalhostUrl(window.location.origin)
+      ? window.location.origin
+      : saved || window.location.origin;
+
+    qrUrlInput.addEventListener('input', () => {
+      try {
+        const val = qrUrlInput.value.trim();
+        if (val) localStorage.setItem(QR_URL_STORAGE_KEY, val);
+        else localStorage.removeItem(QR_URL_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      renderQrCard();
+      renderSnippet();
+    });
+  }
+
+  qrHintsEl?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-qr-preset]');
+    if (!btn || !qrUrlInput) return;
+    const preset = btn.dataset.qrPreset;
+    qrUrlInput.value = preset;
+    try {
+      localStorage.setItem(QR_URL_STORAGE_KEY, preset);
+    } catch {
+      // Ignore storage errors
+    }
+    renderQrCard();
+    renderSnippet();
+  });
+
+  document.getElementById('btn-qr-copy')?.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(buildQrPayloadString());
+      onToast?.('Copied Phone Controller QR JSON', 'ok');
+    } catch {
+      onToast?.('Clipboard unavailable', 'warn');
+    }
+  });
 
   function renderSnippet() {
-    if (snippetEl) snippetEl.textContent = SNIPPETS[activeSnippetTab] || SNIPPETS.curl;
+    const snippets = buildSnippets();
+    if (snippetEl) snippetEl.textContent = snippets[activeSnippetTab] || snippets.curl;
     document.querySelectorAll('[data-snip]').forEach((b) => {
       b.classList.toggle('active', b.dataset.snip === activeSnippetTab);
     });
@@ -62,8 +215,18 @@ curl -X POST ${directBase}/exec \\
 
   async function checkApiServer() {
     try {
-      const res = await fetch('/ping');
-      serverOnline = res.ok;
+      const res = await fetch('/api/lgweb/status');
+      if (res.ok) {
+        serverOnline = true;
+        const data = await res.json().catch(() => null);
+        if (Array.isArray(data?.lanIps)) {
+          detectedLanIps = data.lanIps;
+          renderQrCard();
+        }
+      } else {
+        const pingRes = await fetch('/ping');
+        serverOnline = pingRes.ok;
+      }
     } catch {
       serverOnline = false;
     }
@@ -75,6 +238,7 @@ curl -X POST ${directBase}/exec \\
     const wsState = sync.transportStatus.websocket;
     const screens = sync.getPeers().filter((p) => p.role !== 'controller').length;
     const isLive = serverOnline || wsState === 'connected';
+    const directBase = `${getActivePublicOrigin()}/api/lg-connection`;
 
     if (statusBanner) {
       statusBanner.innerHTML = isLive
@@ -153,6 +317,7 @@ curl -X POST ${directBase}/exec \\
   function open() {
     backdrop.classList.add('open');
     refreshPlanetLabels();
+    renderQrCard();
     renderSnippet();
     refreshLogs();
     checkApiServer();
@@ -176,7 +341,8 @@ curl -X POST ${directBase}/exec \\
 
   document.getElementById('btn-api-copy')?.addEventListener('click', async () => {
     try {
-      await navigator.clipboard.writeText(SNIPPETS[activeSnippetTab] || '');
+      const snippets = buildSnippets();
+      await navigator.clipboard.writeText(snippets[activeSnippetTab] || '');
       onToast?.('Copied LG Web API snippet', 'ok');
     } catch {
       onToast?.('Clipboard unavailable', 'warn');

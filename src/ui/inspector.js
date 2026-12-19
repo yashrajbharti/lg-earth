@@ -1,11 +1,17 @@
 /**
- * Google Earth–style Material 3 Expressive Knowledge Card / Telemetry Inspector.
- * Supports KML Placemarks, USGS Earthquakes, CelesTrak Satellites, Flights, and Submarine Cables,
- * plus one-click "Pin to Right Screen (+1)" to display as a Liquid Galaxy slave balloon!
+ * Unified Google Earth / Liquid Galaxy Feature Card & Rightmost-Screen Balloon.
+ *
+ * Automatically renders on the rightmost connected screen (`+1`, `+2`, `+3`, or `0` when solo)
+ * for KML placemarks, USGS earthquakes, CelesTrak satellites, live flights, submarine cables,
+ * and Moon/Mars landmarks — no manual "Pin Screen" action needed.
  */
-export function renderInspector(container, feature, { onClose, onFlyTo, onPinToRightScreen }) {
+export function renderInspector(
+  container,
+  feature,
+  { onClose, onFlyTo, onOrbit, activeOrbit = null, screenBadge = '' } = {}
+) {
   if (!feature) {
-    container.classList.remove('visible');
+    container.classList.remove('visible', 'lg-balloon-feature');
     container.innerHTML = '';
     return;
   }
@@ -96,10 +102,18 @@ export function renderInspector(container, feature, { onClose, onFlyTo, onPinToR
     ];
   }
 
-  container.classList.add('visible');
+  const isOrbiting = Boolean(
+    activeOrbit?.active &&
+      (activeOrbit.sourceId === `inspector:${title}` ||
+        (activeOrbit.label && activeOrbit.label === title))
+  );
+
+  const badgeLabel = screenBadge ? `${badge} · ${screenBadge}` : badge;
+
+  container.classList.add('visible', 'lg-balloon-feature');
   container.innerHTML = `
     <div class="inspector-header">
-      <span class="inspector-type">${escapeHtml(badge)}</span>
+      <span class="inspector-type">${escapeHtml(badgeLabel)}</span>
       <button class="icon-btn" id="btn-close-inspector" title="Close">
         <span class="ms ms-sm">close</span>
       </button>
@@ -121,32 +135,26 @@ export function renderInspector(container, feature, { onClose, onFlyTo, onPinToR
           </div>`
         : ''
     }
-    <div class="inspector-actions">
-      <button class="m3-chip-btn" id="btn-pin-balloon" title="Display this HTML balloon on the rightmost LG Web panoramic screen (+1)">
-        <span class="ms ms-sm">push_pin</span> Pin Right Screen
-      </button>
-      ${
-        flyTarget
-          ? `<button class="m3-pill-btn tonal" id="btn-fly-inspector" style="height:34px; padding:0 14px;">
+    ${
+      flyTarget
+        ? `<div class="inspector-actions">
+             <button class="m3-chip-btn${isOrbiting ? ' active' : ''}" id="btn-orbit-inspector" title="${isOrbiting ? 'Stop 360° Liquid Galaxy orbit' : 'Start 360° Liquid Galaxy orbit around this place'}">
+               <span class="ms ms-sm">${isOrbiting ? 'stop_circle' : '360'}</span> ${isOrbiting ? 'Stop Orbit' : '360° Orbit'}
+             </button>
+             <button class="m3-pill-btn tonal" id="btn-fly-inspector">
                <span class="ms ms-sm">flight_takeoff</span> Fly Here
-             </button>`
-          : ''
-      }
-    </div>
+             </button>
+           </div>`
+        : ''
+    }
   `;
 
   container.querySelector('#btn-close-inspector')?.addEventListener('click', () => onClose?.());
   container.querySelector('#btn-fly-inspector')?.addEventListener('click', () => {
     if (flyTarget) onFlyTo?.(flyTarget);
   });
-  container.querySelector('#btn-pin-balloon')?.addEventListener('click', () => {
-    const htmlSummary = [
-      description,
-      ...rows.map(([k, v]) => `<b>${k}:</b> ${v}`),
-    ]
-      .filter(Boolean)
-      .join('<br/>');
-    onPinToRightScreen?.(title, htmlSummary);
+  container.querySelector('#btn-orbit-inspector')?.addEventListener('click', () => {
+    if (flyTarget) onOrbit?.({ label: title, sourceId: `inspector:${title}`, lookAt: flyTarget });
   });
 }
 

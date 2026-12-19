@@ -142,6 +142,27 @@ export const FLY_PRESETS = [
   },
 ];
 
+const MARS_PLANET_SVG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="9.2" cy="9.5" r="1.9"/><circle cx="15.3" cy="13.8" r="1.3"/><path d="M7.5 16.2c2.2-1 5.8-1 8.8.4"/></svg>`;
+
+function renderIconHtml(iconName, extraClass = '') {
+  const cls = extraClass ? `ms ${extraClass}` : 'ms';
+  if (iconName === 'mars_planet') {
+    return `<span class="${cls} ms-svg-icon" aria-hidden="true">${MARS_PLANET_SVG}</span>`;
+  }
+  return `<span class="${cls}" aria-hidden="true">${iconName || 'travel_explore'}</span>`;
+}
+
+function setIconElement(el, iconName) {
+  if (!el) return;
+  if (iconName === 'mars_planet') {
+    el.classList.add('ms-svg-icon');
+    el.innerHTML = MARS_PLANET_SVG;
+  } else {
+    el.classList.remove('ms-svg-icon');
+    el.textContent = iconName || 'public';
+  }
+}
+
 const LAYER_META = [
   { key: 'satellites', name: 'Satellites', sub: 'CelesTrak SGP4 3D', icon: 'satellite_alt', color: '#48f5a5', hasFeed: true },
   { key: 'flights', name: 'Global Flights', sub: 'ADS-B Live Track', icon: 'flight', color: '#ffc43d', hasFeed: true },
@@ -239,6 +260,7 @@ export function initHud({
   onImportFiles,
   onLoadSampleKml,
   onExportActiveKml,
+  onOrbitKml,
   onSelectKmlPlacemark,
   onToggleStreetCoverage,
   onPegmanMove,
@@ -254,10 +276,19 @@ export function initHud({
 
   const cornerPill = document.getElementById('screen-corner-pill');
   const sideSheet = document.getElementById('m3-sheet');
+  const sheetEdgeToggle = document.getElementById('sheet-edge-toggle');
+  function syncSheetToggleA11y() {
+    if (!sheetEdgeToggle || !sideSheet) return;
+    const isOpen = !sideSheet.classList.contains('collapsed');
+    sheetEdgeToggle.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    sheetEdgeToggle.setAttribute('aria-label', isOpen ? 'Collapse sidebar' : 'Expand sidebar');
+    sheetEdgeToggle.title = isOpen ? 'Collapse sidebar' : 'Expand sidebar';
+  }
   // Auto-collapse side drawer on small/mobile/split viewports so the 3D globe gets full room
-  if (!isEmbedded && window.innerWidth <= 768) {
+  if (!isEmbedded && window.innerWidth <= 720) {
     sideSheet?.classList.add('collapsed');
   }
+  syncSheetToggleA11y();
   const fileInput = document.getElementById('kml-file-input');
   const layerListEl = document.getElementById('layer-list');
   const presetGridEl = document.getElementById('preset-grid');
@@ -279,6 +310,7 @@ export function initHud({
   const sampleKmlRowEl = document.getElementById('sample-kml-row');
   const planetSegEl = document.getElementById('planet-seg');
   const planetActiveLabel = document.getElementById('planet-active-label');
+  const kmlOrbitBarEl = document.getElementById('kml-orbit-bar');
   const kmlListEl = document.getElementById('kml-doc-list');
   const tickerCoordsMarquee = createAutoMarquee(document.getElementById('ticker-coords'), { speedPxPerSec: 38, gapPx: 36 });
   const tickerFeedMarquee = createAutoMarquee(document.getElementById('ticker-feed'), { speedPxPerSec: 42, gapPx: 48 });
@@ -524,8 +556,18 @@ export function initHud({
     closeSearchMenu();
   });
 
+  function resetDrawerDetents() {
+    sideSheet?.classList.remove('drawer-peek', 'drawer-expanded', 'sheet-dragging');
+    if (sideSheet) {
+      sideSheet.style.height = '';
+      sideSheet.style.maxHeight = '';
+      sideSheet.style.transform = '';
+    }
+  }
+
   function switchSheetTab(tabName) {
-    sideSheet.classList.remove('collapsed');
+    sideSheet.classList.remove('collapsed', 'drawer-peek');
+    syncSheetToggleA11y();
     document.querySelectorAll('.sheet-tab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tabName);
     });
@@ -538,10 +580,123 @@ export function initHud({
     btn.addEventListener('click', () => switchSheetTab(btn.dataset.tab));
   });
 
-  // Brand button toggles the Material 3 Expressive side sheet
-  document.getElementById('btn-brand-sheet')?.addEventListener('click', () => {
+  function toggleSideSheet() {
+    const willOpen = sideSheet.classList.contains('collapsed');
+    if (willOpen) resetDrawerDetents();
     sideSheet.classList.toggle('collapsed');
-  });
+    syncSheetToggleA11y();
+  }
+
+  // Brand button & desktop vertical-center edge chevron toggle the side sheet
+  document.getElementById('btn-brand-sheet')?.addEventListener('click', toggleSideSheet);
+  sheetEdgeToggle?.addEventListener('click', toggleSideSheet);
+
+  // Mobile Bottom Drawer Drag Handle (interactive only when viewport <= 768px)
+  const dragHandleEl = document.getElementById('sheet-drag-handle');
+  if (dragHandleEl && sideSheet) {
+    let dragPtrId = null;
+    let startY = 0;
+    let startHeight = 0;
+    let lastY = 0;
+    let lastTime = 0;
+    let velocityY = 0;
+    let didDrag = false;
+
+    const endDrawerDrag = (clientY, cancelled = false) => {
+      if (dragPtrId === null) return;
+      const pid = dragPtrId;
+      dragPtrId = null;
+      try {
+        if (dragHandleEl.hasPointerCapture?.(pid)) dragHandleEl.releasePointerCapture(pid);
+      } catch {
+        // Ignore release errors
+      }
+      sideSheet.classList.remove('sheet-dragging');
+      sideSheet.style.height = '';
+      sideSheet.style.maxHeight = '';
+      sideSheet.style.transform = '';
+
+      if (cancelled || window.innerWidth > 720) return;
+
+      if (!didDrag) {
+        // Quick tap on handle cycles Expanded -> Half -> Peek -> Half
+        if (sideSheet.classList.contains('drawer-expanded')) {
+          sideSheet.classList.remove('drawer-expanded');
+        } else if (sideSheet.classList.contains('drawer-peek')) {
+          sideSheet.classList.remove('drawer-peek');
+        } else {
+          sideSheet.classList.add('drawer-peek');
+        }
+        return;
+      }
+
+      const vh = window.innerHeight || 700;
+      const finalHeight = startHeight - (clientY - startY);
+      const fastDown = velocityY > 0.65;
+      const fastUp = velocityY < -0.65;
+
+      sideSheet.classList.remove('drawer-peek', 'drawer-expanded');
+      if (finalHeight < 64 || (fastDown && finalHeight < vh * 0.36)) {
+        sideSheet.classList.add('collapsed');
+      } else if (finalHeight < vh * 0.28 || (fastDown && startHeight > vh * 0.6)) {
+        sideSheet.classList.add('drawer-peek');
+      } else if (finalHeight > vh * 0.64 || fastUp) {
+        sideSheet.classList.add('drawer-expanded');
+      }
+    };
+
+    dragHandleEl.addEventListener('pointerdown', (e) => {
+      if (window.innerWidth > 720 || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault();
+      dragPtrId = e.pointerId;
+      startY = e.clientY;
+      lastY = e.clientY;
+      lastTime = performance.now();
+      velocityY = 0;
+      didDrag = false;
+      startHeight = sideSheet.getBoundingClientRect().height;
+      sideSheet.classList.add('sheet-dragging');
+      dragHandleEl.setPointerCapture?.(e.pointerId);
+    });
+
+    dragHandleEl.addEventListener('pointermove', (e) => {
+      if (dragPtrId !== e.pointerId) return;
+      const now = performance.now();
+      const dt = Math.max(8, now - lastTime);
+      velocityY = (e.clientY - lastY) / dt;
+      lastY = e.clientY;
+      lastTime = now;
+
+      const dy = e.clientY - startY;
+      if (Math.abs(dy) >= 6) didDrag = true;
+      if (!didDrag) return;
+
+      const vh = window.innerHeight || 700;
+      const maxH = Math.round(vh * 0.84);
+      const targetH = startHeight - dy;
+      if (targetH < 92) {
+        sideSheet.style.height = '92px';
+        sideSheet.style.maxHeight = '92px';
+        const pushDown = Math.min(130, 92 - targetH);
+        sideSheet.style.transform = `translateY(${pushDown}px)`;
+      } else {
+        const clampedH = Math.min(maxH, Math.round(targetH));
+        sideSheet.style.transform = '';
+        sideSheet.style.height = `${clampedH}px`;
+        sideSheet.style.maxHeight = `${clampedH}px`;
+      }
+    });
+
+    dragHandleEl.addEventListener('pointerup', (e) => {
+      if (dragPtrId === e.pointerId) endDrawerDrag(e.clientY, false);
+    });
+    dragHandleEl.addEventListener('pointercancel', (e) => {
+      if (dragPtrId === e.pointerId) endDrawerDrag(e.clientY, true);
+    });
+    window.addEventListener('resize', () => {
+      if (window.innerWidth > 720) resetDrawerDetents();
+    });
+  }
 
   // Make popovers programmatically focusable so scrollbar drags stay inside focusout bounds
   menuWraps.forEach((w) => w.querySelector('.ge-dropdown')?.setAttribute('tabindex', '-1'));
@@ -606,7 +761,7 @@ export function initHud({
         sync.updateState({ fx: { autoOrbit: !sync.state.fx.autoOrbit } });
         break;
       case 'toggle-sheet':
-        sideSheet.classList.toggle('collapsed');
+        toggleSideSheet();
         break;
       case 'open-tab':
         switchSheetTab(value);
@@ -775,7 +930,7 @@ export function initHud({
           aria-selected="false"
           data-sidx="${i}"
         >
-          <span class="ms" aria-hidden="true">${it.icon || 'location_on'}</span>
+          ${renderIconHtml(it.icon || 'location_on')}
           <div style="min-width:0;">
             <div class="search-row-title">${escapeHtml(it.title)}${
           it.switchPlanet
@@ -1094,7 +1249,7 @@ export function initHud({
       btn.classList.toggle('active-item', btn.dataset.value === planetId);
     });
     if (menuResetViewLabel) menuResetViewLabel.textContent = pMeta.resetLabel;
-    if (menuResetViewIcon) menuResetViewIcon.textContent = pMeta.icon;
+    setIconElement(menuResetViewIcon, pMeta.icon);
     if (menuAutoOrbitLabel) menuAutoOrbitLabel.textContent = `Toggle Auto-Rotate ${pMeta.label}`;
 
     // Rebuild Layers dropdown dynamically for Earth vs Moon vs Mars
@@ -1177,7 +1332,7 @@ export function initHud({
     if (orbitToggleTitle) orbitToggleTitle.textContent = `Auto-Rotate ${pMeta.label}`;
     if (orbitToggleSub) orbitToggleSub.textContent = `Slowly rotate ${pMeta.articleName} across all screens`;
     if (fabResetOrbitBtn) fabResetOrbitBtn.title = `${pMeta.resetLabel} (R)`;
-    if (fabResetIcon) fabResetIcon.textContent = pMeta.icon;
+    setIconElement(fabResetIcon, pMeta.icon);
     if (themeCountBadge) {
       themeCountBadge.textContent = `${planetThemes.length} ${planetThemes.length === 1 ? 'Style' : 'Styles'}`;
     }
@@ -1226,7 +1381,7 @@ export function initHud({
       .map(
         (p) => `
       <button type="button" class="preset-btn" data-preset="${p.id}">
-        <span class="preset-icon"><span class="ms ms-sm">${p.icon || 'travel_explore'}</span></span>
+        <span class="preset-icon">${renderIconHtml(p.icon || 'travel_explore', 'ms-sm')}</span>
         <span class="preset-text">
           <strong>${p.label}</strong>
           <small>${p.sub}</small>
@@ -1368,7 +1523,8 @@ export function initHud({
 
   btn3DTilt?.addEventListener('click', () => {
     const cur = camera.localToMaster();
-    const nextPitch = cur.pitch > 15 ? 0 : 58;
+    const isCurrently3D = (cur.pitch || 0) > 12;
+    const nextPitch = isCurrently3D ? 0 : 58;
     sync.broadcastFlyTo({ ...cur, pitch: nextPitch, duration: 650 });
   });
 
@@ -1406,22 +1562,38 @@ export function initHud({
     let moved = false;
     let ptrId = null;
 
+    const clearPegmanDragUi = () => {
+      ptrId = null;
+      isPegmanDragging = false;
+      moved = false;
+      pegmanBtn.classList.remove('dragging');
+      pegmanGhost?.classList.remove('active', 'snapped');
+      pegmanBanner?.classList.remove('active', 'snapped');
+      refreshPegmanVisibility(lastKnownZoom);
+    };
+
+    // Block native HTML5 dragstart so Chrome can never hijack pointer tracking
+    pegmanBtn.addEventListener('dragstart', (e) => e.preventDefault());
+
     pegmanBtn.addEventListener('pointerdown', (e) => {
       if (e.button !== 0 && e.pointerType === 'mouse') return;
       e.preventDefault();
+      clearPegmanDragUi();
       ptrId = e.pointerId;
       startX = e.clientX;
       startY = e.clientY;
       moved = false;
-      try {
-        pegmanBtn.setPointerCapture(ptrId);
-      } catch {
-        // Ignore capture issues
-      }
     });
 
-    pegmanBtn.addEventListener('pointermove', (e) => {
+    // Listen on WINDOW (not pegmanBtn) so trackpad / pointer releases outside the button NEVER stick!
+    window.addEventListener('pointermove', (e) => {
       if (ptrId === null || e.pointerId !== ptrId) return;
+      // If mouse button was released outside viewport without firing pointerup, cancel cleanly
+      if (e.pointerType === 'mouse' && e.buttons === 0) {
+        clearPegmanDragUi();
+        return;
+      }
+
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
 
@@ -1439,7 +1611,6 @@ export function initHud({
       }
 
       if (moved && pegmanGhost) {
-        // Center the drop ring directly on (e.clientX, e.clientY) for 1:1 drop accuracy
         pegmanGhost.style.transform = `translate3d(${e.clientX}px, ${e.clientY}px, 0) translate(-50%, -88%)`;
         const onRoad = Boolean(onPegmanMove?.(e.clientX, e.clientY));
         pegmanGhost.classList.toggle('snapped', onRoad);
@@ -1456,40 +1627,33 @@ export function initHud({
     });
 
     const finishPegmanPointer = (e, cancelled = false) => {
-      if (ptrId === null || e.pointerId !== ptrId) return;
-      try {
-        pegmanBtn.releasePointerCapture(ptrId);
-      } catch {
-        // Ignore
-      }
-      ptrId = null;
-      pegmanBtn.classList.remove('dragging');
-      pegmanGhost?.classList.remove('active', 'snapped');
-      pegmanBanner?.classList.remove('active', 'snapped');
-
+      if (ptrId === null) return;
+      if (e && e.pointerId !== undefined && e.pointerId !== ptrId) return;
       const wasDragged = moved;
-      isPegmanDragging = false;
-      moved = false;
+      const dropX = e?.clientX;
+      const dropY = e?.clientY;
+      clearPegmanDragUi();
 
-      if (cancelled) {
-        refreshPegmanVisibility(lastKnownZoom);
-        return;
-      }
+      if (cancelled) return;
 
-      if (wasDragged) {
-        onPegmanDrop?.(e.clientX, e.clientY);
-      } else {
+      if (wasDragged && Number.isFinite(dropX) && Number.isFinite(dropY)) {
+        onPegmanDrop?.(dropX, dropY);
+      } else if (!wasDragged) {
         streetCoverageActive = !streetCoverageActive;
         onToggleStreetCoverage?.(streetCoverageActive);
         if (streetCoverageActive) {
           onToast?.('Blue roads show free Panoramax Street View — drag Pegman or click any blue road', 'info');
         }
+        refreshPegmanVisibility(lastKnownZoom);
       }
-      refreshPegmanVisibility(lastKnownZoom);
     };
 
-    pegmanBtn.addEventListener('pointerup', (e) => finishPegmanPointer(e, false));
-    pegmanBtn.addEventListener('pointercancel', (e) => finishPegmanPointer(e, true));
+    window.addEventListener('pointerup', (e) => finishPegmanPointer(e, false));
+    window.addEventListener('pointercancel', (e) => finishPegmanPointer(e, true));
+    window.addEventListener('blur', () => clearPegmanDragUi());
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && ptrId !== null) clearPegmanDragUi();
+    });
   }
 
   cornerPill.addEventListener('click', () => {
@@ -1500,6 +1664,16 @@ export function initHud({
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (menusNav?.contains(e.target)) return;
+    if (e.key === 'Escape') {
+      if (
+        !document.getElementById('streetview-root')?.classList.contains('open') &&
+        !document.getElementById('api-modal-backdrop')?.classList.contains('open') &&
+        (sync.state.selectedFeature || sync.state.rigBalloon)
+      ) {
+        sync.updateState({ selectedFeature: null, rigBalloon: null });
+      }
+      return;
+    }
     if (e.key === 'h' || e.key === 'H') {
       if (!isEmbedded) root.classList.toggle('hud-hidden');
     } else if (e.key === 'r' || e.key === 'R') {
@@ -1509,8 +1683,64 @@ export function initHud({
     }
   });
 
-  // ---------- 6. Render Synced KML Documents List ----------
+  // ---------- 6. Render Synced KML Documents & 360° Orbit Controls ----------
+  function refreshKmlOrbitBar() {
+    if (!kmlOrbitBarEl) return;
+    const orbit = sync.state.rigOrbit;
+    if (!orbit?.active) {
+      kmlOrbitBarEl.innerHTML = '';
+      return;
+    }
+    const speed = Number(orbit.speedDegPerSec) || 14;
+    const speeds = [
+      { label: '0.5×', val: 7 },
+      { label: '1×', val: 14 },
+      { label: '2×', val: 26 },
+    ];
+    kmlOrbitBarEl.innerHTML = `
+      <div class="kml-orbit-card">
+        <div class="kml-orbit-head">
+          <div class="kml-orbit-title-wrap">
+            <span class="ms kml-orbit-spin" aria-hidden="true">autorenew</span>
+            <div style="min-width:0;">
+              <div class="kml-orbit-sub">360° KML ORBIT ACTIVE</div>
+              <div class="kml-orbit-label">${escapeHtml(orbit.label || 'Current View')}</div>
+            </div>
+          </div>
+        </div>
+        <div class="kml-orbit-controls">
+          <div class="kml-orbit-speeds" role="group" aria-label="Orbit rotation speed">
+            ${speeds
+              .map(
+                (s) =>
+                  `<button type="button" class="kml-speed-btn${Math.abs(speed - s.val) <= 2 ? ' active' : ''}" data-orbit-speed="${s.val}">${s.label}</button>`
+              )
+              .join('')}
+          </div>
+          <button type="button" class="m3-chip-btn kml-orbit-stop" data-orbit-act="stop" title="Stop 360° Orbit">
+            <span class="ms ms-sm">stop_circle</span> Stop
+          </button>
+        </div>
+      </div>`;
+  }
+
+  kmlOrbitBarEl?.addEventListener('click', (e) => {
+    const speedBtn = e.target.closest('[data-orbit-speed]');
+    if (speedBtn && sync.state.rigOrbit?.active) {
+      const nextSpeed = Number(speedBtn.dataset.orbitSpeed) || 14;
+      sync.updateState({ rigOrbit: { ...sync.state.rigOrbit, speedDegPerSec: nextSpeed } });
+      return;
+    }
+    const actBtn = e.target.closest('[data-orbit-act]');
+    if (!actBtn) return;
+    if (actBtn.dataset.orbitAct === 'stop') {
+      sync.updateState({ rigOrbit: { active: false, target: null, label: null, sourceId: null } });
+      onToast?.('Stopped 360° Orbit', 'info');
+    }
+  });
+
   function refreshKmlList() {
+    refreshKmlOrbitBar();
     if (!kmlListEl) return;
     const docs = sync.state.kmlDocs || [];
     if (!docs.length) {
@@ -1518,9 +1748,12 @@ export function initHud({
       return;
     }
 
+    const activeOrbitId = sync.state.rigOrbit?.active ? sync.state.rigOrbit.sourceId : null;
+
     kmlListEl.innerHTML = docs
-      .map(
-        (doc) => `
+      .map((doc) => {
+        const isDocOrbiting = activeOrbitId === doc.id;
+        return `
         <div class="kml-doc-card" data-doc-id="${doc.id}">
           <div class="kml-doc-head">
             <div style="min-width:0;">
@@ -1528,35 +1761,47 @@ export function initHud({
               <div class="kml-doc-meta">${doc.geojson?.features?.length || 0} features · synced across tabs</div>
             </div>
             <div class="kml-doc-actions">
-              <button class="icon-btn" data-kml-act="toggle" title="${doc.visible ? 'Hide' : 'Show'}">
+              <button type="button" class="icon-btn" data-kml-act="toggle" title="${doc.visible ? 'Hide' : 'Show'}">
                 <span class="ms ms-sm">${doc.visible ? 'visibility' : 'visibility_off'}</span>
               </button>
-              <button class="icon-btn" data-kml-act="fly" title="Fly to KML bounds">
-                <span class="ms ms-sm">flight_takeoff</span>
-              </button>
-              <button class="icon-btn" data-kml-act="delete" title="Remove">
+              <button type="button" class="icon-btn" data-kml-act="delete" title="Remove">
                 <span class="ms ms-sm">delete</span>
               </button>
             </div>
+          </div>
+          <div class="kml-doc-toolbar">
+            <button type="button" class="m3-chip-btn" data-kml-act="fly" title="Fly to KML bounds">
+              <span class="ms ms-sm">flight_takeoff</span> Fly To
+            </button>
+            <button type="button" class="m3-chip-btn${isDocOrbiting ? ' active' : ''}" data-kml-act="orbit" title="${isDocOrbiting ? 'Stop 360° Orbit' : 'Start 360° rotation around this KML'}">
+              <span class="ms ms-sm">${isDocOrbiting ? 'stop_circle' : '360'}</span> ${isDocOrbiting ? 'Stop Orbit' : '360° Orbit'}
+            </button>
           </div>
           ${
             doc.placemarks?.length
               ? `<div class="kml-pm-list">
                   ${doc.placemarks
                     .slice(0, 30)
-                    .map(
-                      (pm, i) => `
-                    <button class="kml-pm-row" data-pm-idx="${i}">
-                      <span class="kml-pm-dot" style="background:${pm.color || '#fbbc04'}"></span>
-                      <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pm.name)}</span>
-                    </button>`
-                    )
+                    .map((pm, i) => {
+                      const pmSourceId = `${doc.id}:pm:${i}`;
+                      const isPmOrbiting = activeOrbitId === pmSourceId;
+                      return `
+                    <div class="kml-pm-item">
+                      <button type="button" class="kml-pm-row" data-pm-idx="${i}">
+                        <span class="kml-pm-dot" style="background:${pm.color || '#fbbc04'}"></span>
+                        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pm.name)}</span>
+                      </button>
+                      <button type="button" class="kml-pm-orbit-btn${isPmOrbiting ? ' active' : ''}" data-pm-orbit-idx="${i}" title="${isPmOrbiting ? 'Stop 360° Orbit' : `360° Orbit around ${escapeHtml(pm.name)}`}">
+                        <span class="ms ms-sm">360</span>
+                      </button>
+                    </div>`;
+                    })
                     .join('')}
                 </div>`
               : ''
           }
-        </div>`
-      )
+        </div>`;
+      })
       .join('');
   }
 
@@ -1571,13 +1816,45 @@ export function initHud({
     const actBtn = e.target.closest('[data-kml-act]');
     if (actBtn) {
       const act = actBtn.dataset.kmlAct;
+      const docLookAt = doc.lookAt || doc.placemarks?.find((p) => p.lookAt)?.lookAt || null;
       if (act === 'toggle') {
         const next = docs.map((d) => (d.id === docId ? { ...d, visible: !d.visible } : d));
         sync.updateState({ kmlDocs: next });
-      } else if (act === 'fly' && doc.lookAt) {
-        sync.broadcastFlyTo(doc.lookAt);
+      } else if (act === 'fly' && docLookAt) {
+        sync.broadcastFlyTo(docLookAt);
+      } else if (act === 'orbit') {
+        onOrbitKml?.({ label: doc.name, sourceId: doc.id, lookAt: docLookAt });
       } else if (act === 'delete') {
-        sync.updateState({ kmlDocs: docs.filter((d) => d.id !== docId) });
+        const remainingDocs = docs.filter((d) => d.id !== docId);
+        const stopIfDeleting =
+          sync.state.rigOrbit?.active &&
+          (String(sync.state.rigOrbit.sourceId || '').startsWith(docId) ||
+            (doc.placemarks || []).some((pm) => pm.name === sync.state.rigOrbit.label) ||
+            sync.state.rigOrbit.label === doc.name);
+        const sel = sync.state.selectedFeature;
+        const clearSelIfDeleting =
+          sel?.type === 'kml' &&
+          (sel.docId === docId ||
+            (doc.placemarks || []).some((pm) => (sel.id && pm.id === sel.id) || pm.name === sel.name));
+        sync.updateState({
+          kmlDocs: remainingDocs,
+          ...(stopIfDeleting ? { rigOrbit: { active: false, target: null, label: null, sourceId: null } } : {}),
+          ...(clearSelIfDeleting ? { selectedFeature: null } : {}),
+        });
+      }
+      return;
+    }
+
+    const pmOrbitBtn = e.target.closest('[data-pm-orbit-idx]');
+    if (pmOrbitBtn) {
+      const idx = Number(pmOrbitBtn.dataset.pmOrbitIdx);
+      const pm = doc.placemarks?.[idx];
+      if (pm) {
+        onOrbitKml?.({
+          label: pm.name,
+          sourceId: `${doc.id}:pm:${idx}`,
+          lookAt: pm.lookAt || doc.lookAt || null,
+        });
       }
       return;
     }
@@ -1585,7 +1862,7 @@ export function initHud({
     const pmRow = e.target.closest('[data-pm-idx]');
     if (pmRow) {
       const pm = doc.placemarks?.[Number(pmRow.dataset.pmIdx)];
-      if (pm) onSelectKmlPlacemark?.(pm);
+      if (pm) onSelectKmlPlacemark?.({ ...pm, docId: doc.id });
     }
   });
 
@@ -1716,6 +1993,9 @@ export function initHud({
         if (st.layers.planetaryGrid) parts.push('30° Grid');
         parts.push(pMeta.telemetrySource);
       }
+      if (st.rigOrbit?.active) {
+        parts.unshift(`360° Orbit: ${st.rigOrbit.label || 'Active'}`);
+      }
       const kmlCount = st.kmlDocs?.length || 0;
       if (kmlCount) parts.push(`${kmlCount} KML layer${kmlCount > 1 ? 's' : ''} active`);
       if (!parts.length) {
@@ -1778,8 +2058,13 @@ export function initHud({
       compassIcon.style.transform = `rotate(${-(cam.bearing || 0)}deg)`;
     }
     if (btn3DTilt) {
-      btn3DTilt.textContent = (cam.pitch || 0) > 15 ? '2D' : '3D';
-      btn3DTilt.classList.toggle('active', (cam.pitch || 0) > 15);
+      const is3D = (cam.pitch || 0) > 12;
+      btn3DTilt.textContent = is3D ? '3D' : '2D';
+      btn3DTilt.classList.toggle('active', is3D);
+      btn3DTilt.setAttribute('aria-pressed', is3D ? 'true' : 'false');
+      btn3DTilt.title = is3D
+        ? '3D Tilted View — Click for 2D Top-Down'
+        : '2D Top-Down View — Click for 3D Tilted View';
     }
     refreshPegmanVisibility(cam.zoom);
   }

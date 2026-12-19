@@ -1,5 +1,23 @@
+import os from 'node:os';
 import { WebSocketServer } from 'ws';
 import { parseLgShellCommand } from './lgCommandParser.mjs';
+
+function getLanIps() {
+  try {
+    const nets = os.networkInterfaces();
+    const out = [];
+    for (const ifaces of Object.values(nets || {})) {
+      for (const net of ifaces || []) {
+        if ((net.family === 'IPv4' || net.family === 4) && !net.internal && net.address) {
+          out.push(net.address);
+        }
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
 
 /**
  * Shared LGWeb Drop-In Liquid Galaxy HTTP REST + WebSocket Rig Receiver.
@@ -105,7 +123,12 @@ export function createLgWebRigController() {
   function setCors(res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-LGWeb-Channel');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-LGWeb-Channel, ngrok-skip-browser-warning, X-Requested-With'
+    );
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+    res.setHeader('Access-Control-Max-Age', '86400');
   }
 
   function sendJson(res, statusCode, body) {
@@ -223,12 +246,27 @@ export function createLgWebRigController() {
       return true;
     }
 
+    if (req.method === 'GET' && pathname === '/api/lg-connection/check-connection') {
+      sendJson(res, 200, {
+        message: 'Connection Successfull',
+        statusCode: 200,
+        data: {
+          rig: 'LGWeb Virtual Rig',
+          channel,
+          screens: channels.get(channel)?.size || 0,
+        },
+      });
+      return true;
+    }
+
     if (req.method === 'GET' && pathname === '/api/lgweb/status') {
       sendJson(res, 200, {
         statusCode: 200,
         rig: 'LGWeb',
         channel,
         connectedClients: channels.get(channel)?.size || 0,
+        lanIps: getLanIps(),
+        activeChannels: Array.from(channels.keys()),
         recentCommands: commandLog.slice(0, 15),
       });
       return true;

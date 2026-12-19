@@ -12,6 +12,7 @@
     { "n": "Chennai", "s": "Tamil Nadu · India", "k": "city", "lat": 13.0827, "lng": 80.2707, "z": 12.4, "p": 54, "a": ["madras"] },
     { "n": "Kolkata", "s": "West Bengal · India", "k": "city", "lat": 22.5726, "lng": 88.3639, "z": 12.4, "p": 54, "a": ["calcutta"] },
     { "n": "Pune", "s": "Maharashtra · India", "k": "city", "lat": 18.5204, "lng": 73.8567, "z": 12.4, "p": 54 },
+    { "n": "Liquid Galaxy LAB — VIT Pune", "s": "Vishwakarma Institute of Technology · Pune, India", "k": "landmark", "lat": 18.4637, "lng": 73.8683, "z": 15.6, "p": 60, "a": ["vit pune", "vit", "bibwewadi", "vishwakarma", "lg lab pune"] },
     { "n": "Ahmedabad", "s": "Gujarat · India", "k": "city", "lat": 23.0225, "lng": 72.5714, "z": 12.4, "p": 54 },
     { "n": "Jaipur", "s": "Rajasthan · India", "k": "city", "lat": 26.9124, "lng": 75.7873, "z": 12.8, "p": 56, "a": ["pink city"] },
     { "n": "Varanasi", "s": "Uttar Pradesh · India", "k": "city", "lat": 25.3176, "lng": 82.9739, "z": 13.2, "p": 56, "a": ["benares", "kashi"] },

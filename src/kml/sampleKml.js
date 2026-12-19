@@ -109,6 +109,13 @@ export const SAMPLE_KMLS = [
     <Point><coordinates>0.6200,41.6176,180</coordinates></Point>
   </Placemark>
   <Placemark>
+    <name>Liquid Galaxy LAB — VIT Pune, India</name>
+    <description>Liquid Galaxy Lab hub at Vishwakarma Institute of Technology (VIT), Bibwewadi, Pune — opened by Yashraj Bharti.</description>
+    <styleUrl>#hubPin</styleUrl>
+    <LookAt><longitude>73.8683</longitude><latitude>18.4637</latitude><range>3500</range><tilt>60</tilt><heading>22</heading></LookAt>
+    <Point><coordinates>73.8683,18.4637,600</coordinates></Point>
+  </Placemark>
+  <Placemark>
     <name>Googleplex — Mountain View, CA</name>
     <description>Birthplace of the original Liquid Galaxy 20% project by Jason Holt in 2008.</description>
     <styleUrl>#hubPin</styleUrl>
@@ -130,10 +137,10 @@ export const SAMPLE_KMLS = [
     <Point><coordinates>139.7528,35.6852,20</coordinates></Point>
   </Placemark>
   <Placemark>
-    <name>Transatlantic LG Corridor</name>
+    <name>Global LG Corridor</name>
     <styleUrl>#hubLine</styleUrl>
     <LineString>
-      <coordinates>-122.0841,37.4220,0 -74.0060,40.7128,0 0.6200,41.6176,0 77.2090,28.6139,0 139.7528,35.6852,0</coordinates>
+      <coordinates>-122.0841,37.4220,0 -74.0060,40.7128,0 0.6200,41.6176,0 73.8683,18.4637,0 139.7528,35.6852,0</coordinates>
     </LineString>
   </Placemark>
 </Document>

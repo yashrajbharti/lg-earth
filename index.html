@@ -97,7 +97,7 @@
                   <span class="ms ge-menu-check" aria-hidden="true">check</span>
                 </button>
                 <button type="button" class="ge-menu-item" role="menuitem" tabindex="-1" data-action="set-planet" data-value="mars">
-                  <span class="ge-menu-item-left"><span class="ms">brightness_7</span>Explore Mars (NASA Viking)</span>
+                  <span class="ge-menu-item-left"><span class="ms ms-svg-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="9.2" cy="9.5" r="1.9"/><circle cx="15.3" cy="13.8" r="1.3"/><path d="M7.5 16.2c2.2-1 5.8-1 8.8.4"/></svg></span>Explore Mars (NASA Viking)</span>
                   <span class="ms ge-menu-check" aria-hidden="true">check</span>
                 </button>
                 <div class="ge-menu-divider" role="separator"></div>
@@ -267,6 +267,15 @@
 
       <!-- MATERIAL 3 EXPRESSIVE LEFT SIDE SHEET (Default tab: Themes — no KML clutter on load!) -->
       <aside class="m3-sheet" id="m3-sheet">
+        <button
+          type="button"
+          class="sheet-drag-handle"
+          id="sheet-drag-handle"
+          aria-label="Drag to resize or close drawer"
+          title="Drag up/down to resize or close drawer"
+        >
+          <span class="sheet-drag-pill" aria-hidden="true"></span>
+        </button>
         <div class="sheet-tabs">
           <button class="sheet-tab-btn active" data-tab="themes">
             <span class="ms">palette</span>
@@ -452,11 +461,25 @@
             <div class="section-label"><span>Quick Sample KMLs</span></div>
             <div class="sample-kml-row" id="sample-kml-row"></div>
 
+            <div id="kml-orbit-bar"></div>
+
             <div class="section-label"><span>Loaded Overlays</span></div>
             <div id="kml-doc-list" style="display:flex; flex-direction:column; gap:8px;"></div>
           </div>
         </div>
       </aside>
+
+      <!-- DESKTOP SIDEBAR VERTICAL-CENTER COLLAPSE / EXPAND CHEVRON -->
+      <button
+        type="button"
+        class="sheet-edge-toggle"
+        id="sheet-edge-toggle"
+        aria-label="Collapse sidebar"
+        aria-expanded="true"
+        title="Collapse sidebar"
+      >
+        <span class="ms ms-sm" aria-hidden="true">chevron_left</span>
+      </button>
 
       <!-- GOOGLE EARTH KNOWLEDGE CARD / INSPECTOR -->
       <div id="inspector-card"></div>
@@ -468,6 +491,7 @@
           type="button"
           class="m3-fab-pegman"
           id="fab-pegman"
+          draggable="false"
           aria-label="Drag onto map for 360° Street View, or click to show Street View coverage"
           title="Drag onto a road for 360° Street View · Click to toggle blue coverage"
         >
@@ -478,7 +502,7 @@
           <button class="m3-fab-icon" id="fab-compass" title="Reset North & Tilt">
             <span class="ms" id="fab-compass-icon">explore</span>
           </button>
-          <button class="m3-fab-icon" id="fab-3d-toggle" title="Toggle 3D Tilt / 2D Top-Down">2D</button>
+          <button class="m3-fab-icon active" id="fab-3d-toggle" aria-pressed="true" title="3D Tilted View — Click for 2D Top-Down">3D</button>
           <button class="m3-fab-icon" id="fab-zoom-in" title="Zoom In">
             <span class="ms">add</span>
           </button>
@@ -495,7 +519,7 @@
       <footer class="ge-statusbar">
         <div id="ticker-coords"><strong>28.000°</strong>, <strong>8.000°</strong> · Camera <strong>10,000 km</strong></div>
         <div class="ticker-feed" id="ticker-feed">Loading telemetry…</div>
-        <div class="status-hints">[K] KML · [R] Reset View · [H] Hide UI</div>
+        <div class="status-hints">[Arrows/WASD] Move · [+/-] Zoom · [R] Reset · [H] Hide UI</div>
       </footer>
     </div>
 
@@ -531,6 +555,33 @@
 
         <div class="m3-dialog-body">
           <div class="lg-status-banner" id="api-dialog-status"></div>
+
+          <div class="lg-qr-card">
+            <div class="lg-qr-box" id="api-qr-box" aria-label="Phone Controller QR Code"></div>
+            <div class="lg-qr-info">
+              <div class="section-label">
+                <span>Phone Controller QR</span>
+                <span class="feed-pill live" id="api-qr-channel">panoglobe-sync-v1</span>
+              </div>
+              <div class="lg-qr-desc">
+                Scan with the LG Web Phone Controller app (paste your <code>ngrok</code> HTTPS or LAN URL below).
+              </div>
+              <div class="ws-row">
+                <input
+                  type="url"
+                  class="m3-input"
+                  id="api-qr-url-input"
+                  placeholder="https://xxxx.ngrok-free.app"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button type="button" class="icon-btn" id="btn-qr-copy" title="Copy QR connect JSON">
+                  <span class="ms ms-sm">content_copy</span>
+                </button>
+              </div>
+              <div class="lg-qr-hints" id="api-qr-hints"></div>
+            </div>
+          </div>
 
           <div>
             <div class="section-label" style="margin-bottom:8px;">

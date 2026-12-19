@@ -1,5 +1,6 @@
 import { parseKmlString, rangeToMapLibreZoom } from '../kml/kmlParser.js';
 import { PLANETS } from '../map/planetaryData.js';
+import { renderInspector } from '../ui/inspector.js';
 
 /**
  * Browser-side Liquid Galaxy Virtual Rig Receiver.
@@ -58,11 +59,12 @@ export function extractBalloonFromKml(payload = {}) {
 }
 
 export class LgRigReceiver {
-  constructor({ sync, camera, onToast, onCommandLog }) {
+  constructor({ sync, camera, onToast, onCommandLog, onOrbitFeature }) {
     this.sync = sync;
     this.camera = camera;
     this.onToast = onToast;
     this.onCommandLog = onCommandLog;
+    this.onOrbitFeature = onOrbitFeature;
     this.logs = [];
     this._processedIds = new Set();
     this._orbitTarget = null;
@@ -206,7 +208,7 @@ export class LgRigReceiver {
 
       case 'SHOW_BALLOON': {
         const balloon = extractBalloonFromKml(p);
-        this.sync.updateState({ rigBalloon: balloon });
+        this.sync.updateState({ rigBalloon: balloon, selectedFeature: null });
         this.onToast?.('API Balloon displayed on Right screen (+1)', 'ok');
         break;
       }
@@ -274,10 +276,28 @@ export class LgRigReceiver {
       }
     }
 
-    // 2. Rightmost Screen HTML KML Balloon Overlay
+    // 2. Rightmost Screen Auto Feature Card / HTML KML Balloon Overlay
+    // Automatically appears on the rightmost connected screen (+1/+2/+3, or 0 when solo)
+    // whenever any KML placemark, landmark, or telemetry feature is selected — or when an
+    // external LG API SHOW_BALLOON payload arrives!
     if (this.balloonEl) {
+      const feature = this.sync.state.selectedFeature;
       const balloon = this.sync.state.rigBalloon;
-      if (balloon && isRightMost) {
+      const multiScreen = screens.length > 1;
+      const screenTag = multiScreen
+        ? `SCREEN ${this.sync.screenIndex > 0 ? '+' + this.sync.screenIndex : this.sync.screenIndex}`
+        : '';
+
+      if (feature && isRightMost) {
+        renderInspector(this.balloonEl, feature, {
+          activeOrbit: this.sync.state.rigOrbit,
+          screenBadge: screenTag,
+          onClose: () => this.sync.updateState({ selectedFeature: null }),
+          onFlyTo: (target) => this.sync.broadcastFlyTo(target),
+          onOrbit: (opts) => this.onOrbitFeature?.(opts),
+        });
+      } else if (balloon && isRightMost) {
+        this.balloonEl.classList.remove('lg-balloon-feature');
         this.balloonEl.classList.add('visible');
         this.balloonEl.innerHTML = `
           <div class="lg-balloon-head">
@@ -293,22 +313,24 @@ export class LgRigReceiver {
           .querySelector('#btn-dismiss-balloon')
           ?.addEventListener('click', () => this.sync.updateState({ rigBalloon: null }));
       } else {
-        this.balloonEl.classList.remove('visible');
+        this.balloonEl.classList.remove('visible', 'lg-balloon-feature');
         this.balloonEl.innerHTML = '';
       }
     }
   }
 
   /**
-   * Called in the 50ms animation tick on the authoritative screen to smoothly spin
-   * 360° around the current view when `START_ORBIT` is active.
+   * Called in the 60 FPS animation frame on the authoritative screen to smoothly spin
+   * 360° around the active target when `rigOrbit.active` is enabled (KML Orbit or API Orbit).
    */
-  tickOrbit() {
-    if (!this.sync.state.rigOrbit?.active) return;
-    if (!this.isAuthoritativeScreen() || this.camera._activeFly) return;
+  tickOrbit(dtSec = 0.016) {
+    const orbit = this.sync.state.rigOrbit;
+    if (!orbit?.active) return null;
+    if (!this.isAuthoritativeScreen() || this.camera._activeFly) return null;
 
+    const speedDegPerSec = Number(orbit.speedDegPerSec) || 14;
     const cur = this.camera.localToMaster();
-    const nextBearing = ((cur.bearing + 0.55 + 180) % 360 + 360) % 360 - 180;
+    const nextBearing = ((cur.bearing + speedDegPerSec * dtSec + 180) % 360 + 360) % 360 - 180;
     const nextCam = { ...cur, bearing: nextBearing };
     this.camera.applyMasterCamera(nextCam);
     this.sync.broadcastCamera(nextCam);

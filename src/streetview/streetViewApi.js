@@ -4,8 +4,8 @@
  * Primary:  Panoramax Federated STAC API (https://api.panoramax.xyz/api)
  *           - MIT open source, ZERO API key, true 360° equirectangular panoramas,
  *             vector coverage tiles (`sequences` + `pictures`), sequence prev/next walking.
- *           - Uses `place_position` + `place_distance` nearest-point spatial queries AND
- *             exact picture/sequence matching so Pegman drops EXACTLY where released!
+ *           - Runs `place_position` + sequence + tight `bbox` searches IN PARALLEL with
+ *             strict AbortSignal & timeout budgets so drops resolve fast and accurately!
  * Fallback: KartaView Public API v2.0 (https://api.kartaview.org/2.0/photo/)
  *           - Open source crowdsourced street imagery, ZERO API key for public reads.
  */
@@ -26,8 +26,11 @@ export function haversineMeters(lat1, lng1, lat2, lng2) {
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 5500) {
+async function fetchJsonWithTimeout(url, { timeoutMs = 4000, signal = null } = {}) {
+  if (signal?.aborted) return null;
   const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
@@ -40,6 +43,7 @@ async function fetchJsonWithTimeout(url, timeoutMs = 5500) {
     return null;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -60,10 +64,10 @@ function normalizePanoramaxFeature(feat) {
     0;
   const is360 = fov >= 300 || props['geovisio:image_type'] === 'equirectangular';
 
-  // Ordered fallback URLs for this picture (SD 2048px -> HD -> visual -> thumb)
+  // Ordered fallback URLs (SD 2048px -> thumb -> HD -> visual)
   const urls = Array.from(
     new Set(
-      [assets.sd?.href, assets.hd?.href, assets.visual?.href, assets.thumb?.href].filter(
+      [assets.sd?.href, assets.thumb?.href, assets.hd?.href, assets.visual?.href].filter(
         (u) => typeof u === 'string' && u.startsWith('http')
       )
     )
@@ -110,9 +114,9 @@ function normalizePanoramaxFeature(feat) {
   };
 }
 
-export async function fetchPanoramaxItemByHref(href) {
+export async function fetchPanoramaxItemByHref(href, { timeoutMs = 4500, signal = null } = {}) {
   if (!href) return null;
-  const json = await fetchJsonWithTimeout(href, 6000);
+  const json = await fetchJsonWithTimeout(href, { timeoutMs, signal });
   if (!json) return null;
   if (json.type === 'Feature') return normalizePanoramaxFeature(json);
   if (Array.isArray(json.features) && json.features.length) {
@@ -121,10 +125,10 @@ export async function fetchPanoramaxItemByHref(href) {
   return null;
 }
 
-export async function fetchPanoramaxById(pictureId) {
+export async function fetchPanoramaxById(pictureId, opts = {}) {
   if (!pictureId) return null;
   const url = `${PANORAMAX_API_BASE}/search?ids=${encodeURIComponent(pictureId)}&limit=1`;
-  return fetchPanoramaxItemByHref(url);
+  return fetchPanoramaxItemByHref(url, opts);
 }
 
 function rankCandidates(items, targetLng, targetLat, maxDistM = MAX_SNAP_DISTANCE_M) {
@@ -137,173 +141,139 @@ function rankCandidates(items, targetLng, targetLat, maxDistM = MAX_SNAP_DISTANC
     }
   }
   const list = Array.from(byId.values());
-  // Rank strictly by distance, with a modest bonus (-22m effective) for true 360° panoramas
-  // so we never jump across the city just for a 360° shot!
+  // Strongly prefer true 360° panoramas on the same block (-80m effective bonus)
+  // while keeping drops strictly within MAX_SNAP_DISTANCE_M!
   list.sort((a, b) => {
-    const scoreA = a.distanceM - (a.is360 ? 22 : 0);
-    const scoreB = b.distanceM - (b.is360 ? 22 : 0);
+    const scoreA = a.distanceM - (a.is360 ? 80 : 0);
+    const scoreB = b.distanceM - (b.is360 ? 80 : 0);
     return scoreA - scoreB;
   });
   return list;
 }
 
-/**
- * Query Panoramax using exact `place_position` nearest-point search first,
- * exact `collections` if dropped on a blue sequence road, and tight `bbox` fallback.
- */
-async function searchPanoramaxCandidates(lng, lat, { collectionId = null } = {}) {
-  const collected = [];
+async function searchPanoramaxParallel(lng, lat, { collectionId = null, signal = null } = {}) {
   const cosLat = Math.max(0.2, Math.cos((lat * Math.PI) / 180));
-
-  // 1. If dropped directly on a rendered blue sequence line, search THAT exact sequence first!
-  if (collectionId) {
-    const dLat = 0.0012; // ~130m tight box along the sequence
+  const makeBbox = (dLat) => {
     const dLng = dLat / cosLat;
-    const bbox = [
+    return [
       (lng - dLng).toFixed(6),
       (lat - dLat).toFixed(6),
       (lng + dLng).toFixed(6),
       (lat + dLat).toFixed(6),
     ].join(',');
-    const seqFc = await fetchJsonWithTimeout(
-      `${PANORAMAX_API_BASE}/search?collections=${encodeURIComponent(collectionId)}&bbox=${bbox}&limit=40`
+  };
+
+  const pos = `${lng.toFixed(6)},${lat.toFixed(6)}`;
+  const urls = [
+    `${PANORAMAX_API_BASE}/search?place_position=${pos}&place_distance=0-75&place_fov_tolerance=180&limit=20`,
+    `${PANORAMAX_API_BASE}/search?bbox=${makeBbox(0.0014)}&limit=45`,
+  ];
+  if (collectionId) {
+    urls.unshift(
+      `${PANORAMAX_API_BASE}/search?collections=${encodeURIComponent(collectionId)}&bbox=${makeBbox(
+        0.0014
+      )}&limit=30`
     );
-    if (Array.isArray(seqFc?.features)) {
-      for (const f of seqFc.features) {
-        const norm = normalizePanoramaxFeature(f);
-        if (norm) collected.push(norm);
-      }
-    }
   }
 
-  // 2. Panoramax nearest-point spatial search (`place_position` + `place_distance`)
-  if (collected.length < 3) {
-    const pos = `${lng.toFixed(6)},${lat.toFixed(6)}`;
-    const nearFc = await fetchJsonWithTimeout(
-      `${PANORAMAX_API_BASE}/search?place_position=${pos}&place_distance=0-60&place_fov_tolerance=180&limit=20`
-    );
-    if (Array.isArray(nearFc?.features)) {
-      for (const f of nearFc.features) {
-        const norm = normalizePanoramaxFeature(f);
-        if (norm) collected.push(norm);
-      }
-    }
-  }
+  const responses = await Promise.all(
+    urls.map((u) => fetchJsonWithTimeout(u, { timeoutMs: 3800, signal }))
+  );
 
-  // 3. Tight bbox fallback (~65m then ~220m, never jumping 1km+ away!)
-  if (collected.length < 3) {
-    for (const dLat of [0.00055, 0.002]) {
-      const dLng = dLat / cosLat;
-      const bbox = [
-        (lng - dLng).toFixed(6),
-        (lat - dLat).toFixed(6),
-        (lng + dLng).toFixed(6),
-        (lat + dLat).toFixed(6),
-      ].join(',');
-      const fc = await fetchJsonWithTimeout(
-        `${PANORAMAX_API_BASE}/search?bbox=${bbox}&limit=60`
-      );
-      if (Array.isArray(fc?.features)) {
-        for (const f of fc.features) {
-          const norm = normalizePanoramaxFeature(f);
-          if (norm) collected.push(norm);
-        }
-      }
-      if (rankCandidates(collected, lng, lat, 260).length >= 3) break;
-    }
-  }
-
-  return rankCandidates(collected, lng, lat, MAX_SNAP_DISTANCE_M).slice(0, 6);
-}
-
-/**
- * Tokenless KartaView public read fallback (`https://api.kartaview.org/2.0/photo/`).
- */
-async function searchKartaViewCandidates(lng, lat) {
   const collected = [];
-  for (const radius of [120, 320]) {
-    const json = await fetchJsonWithTimeout(
-      `https://api.kartaview.org/2.0/photo/?lat=${lat.toFixed(6)}&lng=${lng.toFixed(
-        6
-      )}&radius=${radius}&itemsPerPage=15`,
-      4500
-    );
-    const rows = json?.result?.data;
-    if (!Array.isArray(rows) || !rows.length) continue;
-
-    for (const r of rows) {
-      const rLat = Number(r.lat);
-      const rLng = Number(r.lng);
-      const urls = Array.from(
-        new Set(
-          [r.fileurlProc, r.fileurlLTh, r.fileurlTh].filter(
-            (u) => typeof u === 'string' && u.startsWith('http')
-          )
-        )
-      );
-      if (!urls.length || !Number.isFinite(rLat) || !Number.isFinite(rLng)) continue;
-      collected.push({
-        active: true,
-        id: `kv-${r.id}`,
-        collection: String(r.sequenceId || ''),
-        provider: 'KartaView',
-        producer: 'KartaView Community',
-        imageUrl: urls[0],
-        fallbackUrls: urls.slice(1),
-        thumbUrl: r.fileurlTh || urls[0],
-        is360: Number(r.fieldOfView) >= 300 || String(r.fieldOfView) === '360',
-        lng: rLng,
-        lat: rLat,
-        heading: Number(r.heading) || 0,
-        captureDate: r.shotDate ? String(r.shotDate).slice(0, 10) : '',
-        nextHref: null,
-        prevHref: null,
-        selfHref: null,
-        yaw: 0,
-        pitch: 0,
-        fov: 72,
-      });
+  for (const fc of responses) {
+    if (Array.isArray(fc?.features)) {
+      for (const f of fc.features) {
+        const norm = normalizePanoramaxFeature(f);
+        if (norm) collected.push(norm);
+      }
     }
-    if (collected.length >= 3) break;
   }
 
-  return rankCandidates(collected, lng, lat, MAX_SNAP_DISTANCE_M).slice(0, 4);
+  return rankCandidates(collected, lng, lat, MAX_SNAP_DISTANCE_M).slice(0, 5);
+}
+
+async function searchKartaViewFallback(lng, lat, { signal = null } = {}) {
+  const json = await fetchJsonWithTimeout(
+    `https://api.kartaview.org/2.0/photo/?lat=${lat.toFixed(6)}&lng=${lng.toFixed(
+      6
+    )}&radius=280&itemsPerPage=12`,
+    { timeoutMs: 3200, signal }
+  );
+  const rows = json?.result?.data;
+  if (!Array.isArray(rows) || !rows.length) return [];
+
+  const collected = [];
+  for (const r of rows) {
+    const rLat = Number(r.lat);
+    const rLng = Number(r.lng);
+    const urls = Array.from(
+      new Set(
+        [r.fileurlProc, r.fileurlLTh, r.fileurlTh].filter(
+          (u) => typeof u === 'string' && u.startsWith('http')
+        )
+      )
+    );
+    if (!urls.length || !Number.isFinite(rLat) || !Number.isFinite(rLng)) continue;
+    collected.push({
+      active: true,
+      id: `kv-${r.id}`,
+      collection: String(r.sequenceId || ''),
+      provider: 'KartaView',
+      producer: 'KartaView Community',
+      imageUrl: urls[0],
+      fallbackUrls: urls.slice(1),
+      thumbUrl: r.fileurlTh || urls[0],
+      is360: Number(r.fieldOfView) >= 300 || String(r.fieldOfView) === '360',
+      lng: rLng,
+      lat: rLat,
+      heading: Number(r.heading) || 0,
+      captureDate: r.shotDate ? String(r.shotDate).slice(0, 10) : '',
+      nextHref: null,
+      prevHref: null,
+      selfHref: null,
+      yaw: 0,
+      pitch: 0,
+      fov: 72,
+    });
+  }
+  return rankCandidates(collected, lng, lat, MAX_SNAP_DISTANCE_M).slice(0, 3);
 }
 
 /**
- * Returns an ordered list of up to 8 nearest street-level candidates within 350m
- * so the viewer can seamlessly roll over to the next candidate if any remote image fails.
+ * Fast, parallel, AbortSignal-cancellable lookup returning top ranked nearby candidates (<= 350m).
  */
-export async function findStreetViewCandidates(lng, lat, { pictureId = null, collectionId = null } = {}) {
+export async function findStreetViewCandidates(
+  lng,
+  lat,
+  { pictureId = null, collectionId = null, signal = null } = {}
+) {
+  if (signal?.aborted) return [];
   const candidates = [];
 
   if (pictureId) {
-    const direct = await fetchPanoramaxById(pictureId);
+    const [direct, nearby] = await Promise.all([
+      fetchPanoramaxById(pictureId, { timeoutMs: 3500, signal }),
+      searchPanoramaxParallel(lng, lat, { collectionId, signal }),
+    ]);
     if (direct) {
       candidates.push({
         ...direct,
         distanceM: Math.round(haversineMeters(lat, lng, direct.lat, direct.lng)),
       });
     }
-  }
-
-  const pnx = await searchPanoramaxCandidates(lng, lat, { collectionId });
-  for (const c of pnx) {
-    if (!candidates.some((x) => x.id === c.id)) candidates.push(c);
-  }
-
-  // Only query KartaView if Panoramax has sparse or zero coverage nearby
-  if (candidates.length < 2) {
-    const kv = await searchKartaViewCandidates(lng, lat);
-    for (const c of kv) {
+    for (const c of nearby) {
       if (!candidates.some((x) => x.id === c.id)) candidates.push(c);
     }
+  } else {
+    const pnx = await searchPanoramaxParallel(lng, lat, { collectionId, signal });
+    candidates.push(...pnx);
   }
 
-  return candidates.slice(0, 8);
-}
+  if (!candidates.length && !signal?.aborted) {
+    const kv = await searchKartaViewFallback(lng, lat, { signal });
+    candidates.push(...kv);
+  }
 
-export async function findNearestStreetView(lng, lat, opts = {}) {
-  const list = await findStreetViewCandidates(lng, lat, opts);
-  return list[0] || null;
+  return candidates.slice(0, 4);
 }
