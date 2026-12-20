@@ -3,7 +3,7 @@
  * Connects to `server/ws-relay.mjs` (or any JSON broadcast relay).
  */
 export class WebSocketTransport {
-  constructor(url, channelName = 'panoglobe-sync-v1') {
+  constructor(url, channelName = 'lgearth-sync-v1') {
     this.url = url;
     this.channelName = channelName;
     this.type = 'websocket';

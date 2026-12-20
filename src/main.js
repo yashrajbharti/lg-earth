@@ -49,7 +49,7 @@ const startHidden = !isEmbedded && (params.get('hud') === 'hidden' || screenInde
 const explicitMode = params.get('mode');
 const explicitTheme = params.get('theme');
 const explicitPlanet = params.get('planet');
-const channelName = params.get('channel') || 'panoglobe-sync-v1';
+const channelName = params.get('channel') || 'lgearth-sync-v1';
 
 registerPlanetaryProtocol(maplibregl);
 
@@ -203,26 +203,26 @@ function syncTerminatorLayer() {
   const isEarth = (sync.state.planet || 'earth') === 'earth';
   const visible = isEarth && sync.state.layers.terminator ? 'visible' : 'none';
 
-  const existing = map.getSource('panoglobe-terminator');
+  const existing = map.getSource('lgearth-terminator');
   if (existing) {
     existing.setData(data);
-    if (map.getLayer('panoglobe-terminator-fill')) {
-      map.setLayoutProperty('panoglobe-terminator-fill', 'visibility', visible);
-      map.setPaintProperty('panoglobe-terminator-fill', 'fill-color', theme.terminatorColor);
-      map.setPaintProperty('panoglobe-terminator-fill', 'fill-opacity', theme.terminatorOpacity ?? 0.4);
+    if (map.getLayer('lgearth-terminator-fill')) {
+      map.setLayoutProperty('lgearth-terminator-fill', 'visibility', visible);
+      map.setPaintProperty('lgearth-terminator-fill', 'fill-color', theme.terminatorColor);
+      map.setPaintProperty('lgearth-terminator-fill', 'fill-opacity', theme.terminatorOpacity ?? 0.4);
     }
-    if (map.getLayer('panoglobe-terminator-line')) {
-      map.setLayoutProperty('panoglobe-terminator-line', 'visibility', visible);
-      map.setPaintProperty('panoglobe-terminator-line', 'line-color', theme.terminatorLineColor || '#a8c7fa');
+    if (map.getLayer('lgearth-terminator-line')) {
+      map.setLayoutProperty('lgearth-terminator-line', 'visibility', visible);
+      map.setPaintProperty('lgearth-terminator-line', 'line-color', theme.terminatorLineColor || '#a8c7fa');
     }
     return;
   }
 
-  map.addSource('panoglobe-terminator', { type: 'geojson', data });
+  map.addSource('lgearth-terminator', { type: 'geojson', data });
   map.addLayer({
-    id: 'panoglobe-terminator-fill',
+    id: 'lgearth-terminator-fill',
     type: 'fill',
-    source: 'panoglobe-terminator',
+    source: 'lgearth-terminator',
     layout: { visibility: visible },
     paint: {
       'fill-color': theme.terminatorColor,
@@ -230,9 +230,9 @@ function syncTerminatorLayer() {
     },
   });
   map.addLayer({
-    id: 'panoglobe-terminator-line',
+    id: 'lgearth-terminator-line',
     type: 'line',
-    source: 'panoglobe-terminator',
+    source: 'lgearth-terminator',
     layout: { visibility: visible },
     paint: {
       'line-color': theme.terminatorLineColor || '#a8c7fa',
@@ -252,27 +252,27 @@ function syncCablesLayer() {
   const color = theme.cableHex || '#38bdf8';
   const g = Math.max(0.4, Math.min(1.8, sync.state.fx.glow || 1));
 
-  const existing = map.getSource('panoglobe-cables');
+  const existing = map.getSource('lgearth-cables');
   if (existing) {
     existing.setData(data);
-    if (map.getLayer('panoglobe-cables-glow')) {
-      map.setLayoutProperty('panoglobe-cables-glow', 'visibility', visible);
-      map.setPaintProperty('panoglobe-cables-glow', 'line-color', color);
-      map.setPaintProperty('panoglobe-cables-glow', 'line-opacity', Math.min(0.65, 0.36 * g));
+    if (map.getLayer('lgearth-cables-glow')) {
+      map.setLayoutProperty('lgearth-cables-glow', 'visibility', visible);
+      map.setPaintProperty('lgearth-cables-glow', 'line-color', color);
+      map.setPaintProperty('lgearth-cables-glow', 'line-opacity', Math.min(0.65, 0.36 * g));
     }
-    if (map.getLayer('panoglobe-cables-core')) {
-      map.setLayoutProperty('panoglobe-cables-core', 'visibility', visible);
-      map.setPaintProperty('panoglobe-cables-core', 'line-color', color);
-      map.setPaintProperty('panoglobe-cables-core', 'line-opacity', Math.min(1, 0.88 * g));
+    if (map.getLayer('lgearth-cables-core')) {
+      map.setLayoutProperty('lgearth-cables-core', 'visibility', visible);
+      map.setPaintProperty('lgearth-cables-core', 'line-color', color);
+      map.setPaintProperty('lgearth-cables-core', 'line-opacity', Math.min(1, 0.88 * g));
     }
     return;
   }
 
-  map.addSource('panoglobe-cables', { type: 'geojson', data });
+  map.addSource('lgearth-cables', { type: 'geojson', data });
   map.addLayer({
-    id: 'panoglobe-cables-glow',
+    id: 'lgearth-cables-glow',
     type: 'line',
-    source: 'panoglobe-cables',
+    source: 'lgearth-cables',
     layout: { visibility: visible, 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': color,
@@ -282,9 +282,9 @@ function syncCablesLayer() {
     },
   });
   map.addLayer({
-    id: 'panoglobe-cables-core',
+    id: 'lgearth-cables-core',
     type: 'line',
-    source: 'panoglobe-cables',
+    source: 'lgearth-cables',
     layout: { visibility: visible, 'line-cap': 'round', 'line-join': 'round' },
     paint: {
       'line-color': color,
@@ -764,7 +764,7 @@ map.on('click', (e) => {
     'panoearth-kml-points',
     'panoearth-kml-line',
     'panoearth-kml-fill',
-    'panoglobe-cables-core',
+    'lgearth-cables-core',
   ].filter((id) => Boolean(map.getLayer(id)));
   const hits = queryLayers.length ? map.queryRenderedFeatures(e.point, { layers: queryLayers }) : [];
   if (!hits.length) {
@@ -819,7 +819,7 @@ map.on('click', (e) => {
         bearing: 0,
       },
     });
-  } else if (hit.layer.id === 'panoglobe-cables-core') {
+  } else if (hit.layer.id === 'lgearth-cables-core') {
     const matched = feeds.cables.find((c) => c.id === hit.properties?.id);
     if (matched) handlePick(matched);
   }

@@ -59,11 +59,11 @@ export function initApiDialog({ sync, receiver, onToast }) {
     return window.location.origin;
   }
 
-  const DEFAULT_CHANNEL = 'panoglobe-sync-v1';
+  const DEFAULT_CHANNEL = 'lgearth-sync-v1';
 
   /**
-   * Compresses ngrok/Cloudflare tunnel URLs & omits the default channel so the QR
-   * stays ultra-short (Version 2–3, chunky high-contrast modules) with zero redirect server!
+   * Compresses ngrok/Cloudflare tunnel URLs and appends `|<channel>` so the QR
+   * stays compact while always populating the exact sync channel on controllers.
    * Decoded natively by controller QR scanners (and falls back cleanly to standard URL/JSON).
    */
   function buildCompactQrPayload() {
@@ -84,7 +84,7 @@ export function initApiDialog({ sync, receiver, onToast }) {
     } catch {
       // Keep raw URL fallback
     }
-    return channel && channel !== DEFAULT_CHANNEL ? `${short}|${channel}` : short;
+    return channel ? `${short}|${channel}` : short;
   }
 
   function buildQrPayloadString() {
@@ -133,7 +133,7 @@ curl -X POST ${directBase}/exec \\
   }
 
   function renderQrCard() {
-    const channel = sync.channelName || 'panoglobe-sync-v1';
+    const channel = sync.channelName || 'lgearth-sync-v1';
     if (qrChannelEl) qrChannelEl.textContent = channel;
 
     const url = getActivePublicOrigin();

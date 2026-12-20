@@ -258,7 +258,7 @@ export function computeGeoJsonBoundsCenter(features) {
 }
 
 /**
- * Parse KML XML string into a structured PanoGlobe KML document object.
+ * Parse KML XML string into a structured LG Earth KML document object.
  */
 export function parseKmlString(kmlText, fileName = 'overlay.kml') {
   const parser = new DOMParser();
@@ -408,7 +408,7 @@ export async function extractKmlFromKmz(arrayBuffer) {
 }
 
 /**
- * Parse an uploaded File (`.kml`, `.kmz`, `.geojson`, or `.json`) into a PanoGlobe document.
+ * Parse an uploaded File (`.kml`, `.kmz`, `.geojson`, or `.json`) into a LG Earth document.
  */
 export async function parseUploadedGeoFile(file) {
   const lower = file.name.toLowerCase();

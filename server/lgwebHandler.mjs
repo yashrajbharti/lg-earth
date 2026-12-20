@@ -67,7 +67,7 @@ export function createLgWebRigController() {
   }
 
   function broadcastToRig(channelName, message, excludeWs = null) {
-    const room = channels.get(channelName || 'panoglobe-sync-v1');
+    const room = channels.get(channelName || 'lgearth-sync-v1');
     if (!room) return 0;
     const raw = typeof message === 'string' ? message : JSON.stringify(message);
     let sent = 0;
@@ -99,7 +99,7 @@ export function createLgWebRigController() {
     return p.command || action;
   }
 
-  function dispatchLgCommand(route, action, payload, channel = 'panoglobe-sync-v1') {
+  function dispatchLgCommand(route, action, payload, channel = 'lgearth-sync-v1') {
     const entry = {
       id: ++commandCounter,
       ts: Date.now(),
@@ -134,7 +134,7 @@ export function createLgWebRigController() {
     } else {
       delivered = broadcastToRig(channel, envelope);
       // Also deliver default-channel API pushes to any active isolated rig simulator rooms
-      if (channel === 'panoglobe-sync-v1') {
+      if (channel === 'lgearth-sync-v1') {
         for (const ch of channels.keys()) {
           if (ch.startsWith('lgweb-rig-')) {
             delivered += broadcastToRig(ch, { ...envelope, channel: ch });
@@ -261,7 +261,7 @@ export function createLgWebRigController() {
     const channel =
       req.headers['x-lgweb-channel'] ||
       urlObj.searchParams.get('channel') ||
-      'panoglobe-sync-v1';
+      'lgearth-sync-v1';
 
     if (req.method === 'GET' && pathname === '/ping') {
       sendJson(res, 200, {
@@ -492,7 +492,7 @@ export function createLgWebRigController() {
     });
 
     wss.on('connection', (ws) => {
-      joinChannel(ws, 'panoglobe-sync-v1');
+      joinChannel(ws, 'lgearth-sync-v1');
       ws.send(
         JSON.stringify({
           senderId: 'lgweb-server',

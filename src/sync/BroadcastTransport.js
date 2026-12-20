@@ -3,7 +3,7 @@
  * with a localStorage `storage` event fallback for restricted contexts.
  */
 export class BroadcastTransport {
-  constructor(channelName = 'panoglobe-sync-v1') {
+  constructor(channelName = 'lgearth-sync-v1') {
     this.channelName = channelName;
     this.type = 'broadcast';
     this.channel = null;

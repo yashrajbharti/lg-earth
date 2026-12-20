@@ -27,7 +27,7 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Install dependencies
-        run: rm -f package-lock.json && npm install --registry=https://registry.npmjs.org/ --no-audit --no-fund
+        run: npm ci
       - name: Build
         run: npm run build
       - name: Upload Pages artifact

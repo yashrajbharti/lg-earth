@@ -1218,10 +1218,10 @@ function ensure3DBuildingsLayer(map, theme, visible) {
       ]
     : theme.customRecolor?.building || theme.vectorRecolor?.building || '#cbd5e1';
 
-  const existing = map.getLayer('panoglobe-3d-buildings');
+  const existing = map.getLayer('lgearth-3d-buildings');
   if (existing) {
-    map.setPaintProperty('panoglobe-3d-buildings', 'fill-extrusion-color', buildingColor);
-    map.setLayoutProperty('panoglobe-3d-buildings', 'visibility', visible ? 'visible' : 'none');
+    map.setPaintProperty('lgearth-3d-buildings', 'fill-extrusion-color', buildingColor);
+    map.setLayoutProperty('lgearth-3d-buildings', 'visibility', visible ? 'visible' : 'none');
     return;
   }
 
@@ -1241,7 +1241,7 @@ function ensure3DBuildingsLayer(map, theme, visible) {
   try {
     map.addLayer(
       {
-        id: 'panoglobe-3d-buildings',
+        id: 'lgearth-3d-buildings',
         source: vectorSource,
         'source-layer': 'building',
         type: 'fill-extrusion',

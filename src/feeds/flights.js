@@ -89,7 +89,7 @@ function buildFallbackFlights() {
 export async function fetchFlights() {
   // Share 1 cached ADS-B snapshot across all synced tabs (prevents duplicate API requests)
   try {
-    const cached = localStorage.getItem('panoglobe_flights_v2');
+    const cached = localStorage.getItem('lgearth_flights_v2');
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Date.now() - parsed.ts < 60_000 && parsed.items?.length) {
@@ -152,7 +152,7 @@ export async function fetchFlights() {
 
   try {
     localStorage.setItem(
-      'panoglobe_flights_v2',
+      'lgearth_flights_v2',
       JSON.stringify({ ts: now, status: result.status, items: result.items })
     );
   } catch {

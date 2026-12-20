@@ -97,6 +97,7 @@ ngrok http 5173
 Copy the forwarding URL printed by ngrok, e.g. `https://abcd-1234.ngrok-free.app`.
 
 ### 3. Connect Screens & Controllers
+- **Pair via LG Controller QR (Fastest):** Open the **Rig API** dialog in LG Earth — it automatically detects a running local `ngrok` HTTPS tunnel (`127.0.0.1:4040/api/tunnels`) and renders a compact, click-to-enlarge **LG Controller QR** (`ECC Q`) for instant pairing with phones, tablets, or companion controller apps.
 - **Single screen / Controller:** `https://abcd-1234.ngrok-free.app/`
 - **3-Screen Rig Simulator:** `https://abcd-1234.ngrok-free.app/rig.html?screens=3`
 - **Multi-device panoramic rig** *(open one URL per device/monitor — auto-syncs over `wss://`)*:
@@ -111,6 +112,15 @@ Copy the forwarding URL printed by ngrok, e.g. `https://abcd-1234.ngrok-free.app
     -d '{"latitude":18.4637,"longitude":73.8683,"elevation":3500,"tilt":60,"bearing":22}'
   ```
   > **Tip for Flutter / automated HTTP clients:** Include the `ngrok-skip-browser-warning: true` header on free ngrok tunnels so API calls bypass ngrok's first-visit browser warning page.
+
+#### Compact QR Shorthand Format (For Custom Controllers)
+To keep QR codes compact and fast to scan, the **LG Controller QR** encodes HTTPS tunnel URLs using a short prefix with `|<channel>` appended so controllers always populate the active sync channel:
+- `ng:<sub>` → `https://<sub>.ngrok-free.app`
+- `nd:<sub>` → `https://<sub>.ngrok-free.dev`
+- `na:<sub>` → `https://<sub>.ngrok.app`
+- `ni:<sub>` → `https://<sub>.ngrok.io`
+- `cf:<sub>` → `https://<sub>.trycloudflare.com`
+- `h:<host>` → `https://<host>`
 
 ---
 
@@ -161,8 +171,10 @@ To span a physical multi-monitor lab (e.g., 3, 5, or 7 PCs on the same Wi-Fi/Eth
 - **Optional GPU Live Earth Feeds** *(all OFF by default for a clean launch)*:
   - CelesTrak SGP4 Satellites (including ISS Live Track), Global ADS-B Flights, Submarine Fiber Cables, USGS 24h Earthquakes, UTC Day/Night Solar Terminator, and 3D Extruded City Buildings.
 
-### Material 3 Expressive Dark UI
+### Material 3 Expressive Dark UI & Installable PWA
 - Translucent `#0e1012` chrome locked consistently across all map styles, `:active`-only `corner-small` shape morphing, M3 split-gap sliders, WAI-ARIA down-arrow keyboard menus & search combobox, overflow-aware single-line status bar marquee, and responsive mobile bottom drawer with an interactive **drag handle** (Expanded / Half / Peek / Swipe-to-dismiss).
+- **Installable PWA**: Ships with `manifest.webmanifest`, service worker (`sw.js`), and full icon set (including maskable & Apple touch icons).
+- **LG Controller QR Pairing**: Built-in zero-dependency styled SVG QR generator (`ECC Q`) with click-to-enlarge modal and automatic `https://` `ngrok` tunnel detection.
 
 ---
 
@@ -174,7 +186,10 @@ Both `npm run dev` (port `5173`) and `npm run server` (port `3000`) expose compa
 | :--- | :--- | :--- |
 | `GET` | `/ping` | Health check (`pong@@`) & connected screen count |
 | `GET` | `/api/lg-connection/check-connection` | Connection check |
+| `GET` | `/api/lgweb/status` | Rig status, connected clients, LAN IPs, active channels, detected `ngrokUrl`, and recent commands |
+| `GET` | `/api/lgweb/logs` | Recent incoming rig command log |
 | `POST` | `/api/lg-connection/flyto` | Synchronized 3D fly-to (`latitude`, `longitude`, `elevation`, `tilt`, `bearing`) |
+| `POST` | `/api/lg-connection/planet` | Switch celestial body (`earth`, `moon`, or `mars`) across all screens *(alias: `set-planet`)* |
 | `POST` | `/api/lg-connection/send-kml` | Push KML XML (JSON or `multipart/form-data`) across all screens |
 | `POST` | `/api/lg-connection/show-logo` | Render ScreenOverlay logo on the leftmost screen (`-1`) |
 | `POST` | `/api/lg-connection/show-balloon` | Render HTML KML balloon on the rightmost screen (`+1`) |
@@ -194,6 +209,11 @@ Both `npm run dev` (port `5173`) and `npm run server` (port `3000`) expose compa
 curl -X POST http://localhost:3000/api/lg-connection/flyto \
   -H "Content-Type: application/json" \
   -d '{"latitude":35.6852,"longitude":139.7528,"elevation":4500,"tilt":64,"bearing":32}'
+
+# Switch all connected screens to Mars
+curl -X POST http://localhost:3000/api/lg-connection/planet \
+  -H "Content-Type: application/json" \
+  -d '{"planet":"mars"}'
 
 # Display an HTML balloon on the rightmost screen (+1)
 curl -X POST http://localhost:3000/api/lg-connection/show-balloon \
@@ -241,10 +261,10 @@ curl -X POST http://localhost:3000/api/lg-connection/exec \
 ```text
 ├── index.html                      # Main LG Earth 3D app & M3 Expressive HUD
 ├── rig.html                        # Scalable N-Screen Panoramic Rig Simulator (2..27)
-├── public/                         # SVG logo & full favicon set
+├── public/                         # SVG logo, PWA manifest, service worker & icon set
 ├── server/
 │   ├── lgweb-server.mjs            # Standalone production HTTP + WS rig server (:3000)
-│   ├── lgwebHandler.mjs            # Drop-in lg-server REST API & WS room controller
+│   ├── lgwebHandler.mjs            # Drop-in lg-server REST API, ngrok detection & WS controller
 │   └── lgCommandParser.mjs         # Legacy LG shell/KML LookAt command parser
 └── src/
     ├── main.js                     # MapLibre GL v5 + deck.gl + multi-screen orchestration
@@ -255,6 +275,8 @@ curl -X POST http://localhost:3000/api/lg-connection/exec \
     ├── data/
     │   ├── gazetteer.json          # Open-source CC0 Earth/Moon/Mars places (264 entries)
     │   └── searchIndex.js          # 0ms fuzzy/alias/coordinate & cross-planet search
+    ├── layers/
+    │   └── deckLayers.js           # deck.gl GPU overlay layer builders
     ├── map/
     │   ├── mapStyle.js             # 16 Earth + 2 Moon + 2 Mars themes & crossfade fallbacks
     │   ├── planetaryProtocol.js    # NASA JPL Trek Equirectangular -> Web Mercator reprojector
@@ -268,7 +290,7 @@ curl -X POST http://localhost:3000/api/lg-connection/exec \
     ├── kml/                        # KML/KMZ/GeoJSON parser & planet-specific sample tours
     ├── lg/lgReceiver.js            # Browser-side LG command executor + auto rightmost balloon & logo
     ├── sync/                       # BroadcastChannel + WebSocket SyncEngine
-    ├── ui/                         # HUD, Unified Feature Balloon, Rig API Console, Auto-Marquee
+    ├── ui/                         # HUD, Rig API Console (`apiDialog.js`), QR generator (`qrCode.js`), Inspector & Marquee
     └── styles/                     # M3 Expressive dark CSS (`main.css`, `rig.css`)
 ```
 

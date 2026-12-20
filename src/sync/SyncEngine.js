@@ -53,7 +53,7 @@ export class SyncEngine {
     this.tabId = `tab-${Math.random().toString(36).slice(2, 9)}`;
     this.screenIndex = Number.isFinite(options.screenIndex) ? options.screenIndex : 0;
     this.role = options.role || (this.screenIndex === 0 ? 'master' : 'slave');
-    this.channelName = options.channelName || 'panoglobe-sync-v1';
+    this.channelName = options.channelName || 'lgearth-sync-v1';
     this.wsUrl = options.wsUrl || null;
 
     this.state = structuredClone(DEFAULT_STATE);

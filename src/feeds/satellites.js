@@ -83,7 +83,7 @@ function buildFallbackConstellation() {
 }
 
 export async function fetchSatellites() {
-  const CACHE_KEY = 'panoglobe_tle_cache_v2';
+  const CACHE_KEY = 'lgearth_tle_cache_v2';
   const CACHE_TTL_MS = 15 * 60 * 1000;
 
   // Share 1 cached CelesTrak fetch across all synced Chrome tabs & rig panes (avoids rate-limiting)
