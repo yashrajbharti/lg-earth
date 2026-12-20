@@ -27,8 +27,8 @@ Instead of SSHing out to a physical rig, **LG Earth _is_ the Liquid Galaxy rig**
 
 ### 1. Clone & Install
 ```bash
-git clone https://github.com/yashrajbharti/lg-web-3d.git
-cd lg-web-3d
+git clone https://github.com/yashrajbharti/lg-earth.git
+cd lg-earth
 npm install
 ```
 
