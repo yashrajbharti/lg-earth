@@ -242,7 +242,7 @@ curl -X POST ${directBase}/exec \\
   document.getElementById('btn-qr-copy')?.addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText(buildQrPayloadString());
-      onToast?.('Copied Phone Controller QR JSON', 'ok');
+      onToast?.('Copied LG Controller QR JSON', 'ok');
     } catch {
       onToast?.('Clipboard unavailable', 'warn');
     }

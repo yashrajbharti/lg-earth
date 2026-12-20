@@ -463,7 +463,7 @@ export function renderQrSvg(text, { quietZone = 4, showLogo = true } = {}) {
     </g>`
     : '';
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total.toFixed(2)} ${total.toFixed(2)}" role="img" aria-label="LG Earth Phone Connect QR Code">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${total.toFixed(2)} ${total.toFixed(2)}" role="img" aria-label="LG Controller QR Code">
   <defs>
     <linearGradient id="qr-ink" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#0b1324"/>
