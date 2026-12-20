@@ -2,6 +2,31 @@ import os from 'node:os';
 import { WebSocketServer } from 'ws';
 import { parseLgShellCommand } from './lgCommandParser.mjs';
 
+/**
+ * Checks ngrok's standard local agent API (127.0.0.1:4040/api/tunnels) with a tiny timeout
+ * so the LG Earth Rig API QR dialog can auto-fill the live `https://` tunnel URL when running.
+ */
+async function getNgrokHttpsUrl(preferredPort = '') {
+  try {
+    const res = await fetch('http://127.0.0.1:4040/api/tunnels', {
+      signal: AbortSignal.timeout(250),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const tunnels = Array.isArray(data?.tunnels)
+      ? data.tunnels.filter((t) => typeof t?.public_url === 'string' && t.public_url.startsWith('https://'))
+      : [];
+    if (!tunnels.length) return null;
+    if (preferredPort) {
+      const exact = tunnels.find((t) => String(t?.config?.addr || '').includes(String(preferredPort)));
+      if (exact) return exact.public_url.replace(/\/+$/, '');
+    }
+    return tunnels[0].public_url.replace(/\/+$/, '');
+  } catch {
+    return null;
+  }
+}
+
 function getLanIps() {
   try {
     const nets = os.networkInterfaces();
@@ -69,6 +94,7 @@ export function createLgWebRigController() {
     if (action === 'CLEAN_VISUALIZATION') return 'Cleared KML Layers';
     if (action === 'CLEAN_BALLOON') return 'Cleared Right Screen Balloon';
     if (action === 'CLEAN_LOGOS') return 'Cleared Left Screen Logo';
+    if (action === 'SET_PLANET') return `Planet → ${String(p.planet || 'earth').toUpperCase()}`;
     if (action === 'RELAUNCH') return 'Rig Reset / Relaunch';
     return p.command || action;
   }
@@ -260,12 +286,15 @@ export function createLgWebRigController() {
     }
 
     if (req.method === 'GET' && pathname === '/api/lgweb/status') {
+      const hostPort = String(req.headers.host || '').split(':')[1] || '';
+      const ngrokUrl = await getNgrokHttpsUrl(hostPort);
       sendJson(res, 200, {
         statusCode: 200,
-        rig: 'LGWeb',
+        rig: 'LG Earth',
         channel,
         connectedClients: channels.get(channel)?.size || 0,
         lanIps: getLanIps(),
+        ngrokUrl,
         activeChannels: Array.from(channels.keys()),
         recentCommands: commandLog.slice(0, 15),
       });
@@ -405,7 +434,18 @@ export function createLgWebRigController() {
 
         case 'clean-logos': {
           const { delivered } = dispatchLgCommand(pathname, 'CLEAN_LOGOS', {}, channel);
-          return ok('Logos cleaned on LGWeb rig', { screens: delivered });
+          return ok('Logos cleaned on LG Earth rig', { screens: delivered });
+        }
+
+        case 'planet':
+        case 'set-planet': {
+          const planet = String(body.planet || 'earth').toLowerCase();
+          if (!['earth', 'moon', 'mars'].includes(planet)) {
+            sendJson(res, 400, { success: false, message: 'planet must be earth, moon, or mars' });
+            return true;
+          }
+          const { delivered } = dispatchLgCommand(pathname, 'SET_PLANET', { planet }, channel);
+          return ok(`Planet switched to ${planet} on LG Earth rig`, { planet, screens: delivered });
         }
 
         case 'relaunch-lg':

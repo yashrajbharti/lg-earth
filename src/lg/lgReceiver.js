@@ -206,6 +206,20 @@ export class LgRigReceiver {
         break;
       }
 
+      case 'SET_PLANET': {
+        const pid = String(p.planet || 'earth').toLowerCase();
+        const target = PLANETS[pid] || PLANETS.earth;
+        this.sync.updateState({
+          planet: target.id,
+          theme: target.defaultTheme,
+          selectedFeature: null,
+          rigOrbit: { active: false, target: null, label: null, sourceId: null },
+        });
+        this.sync.broadcastFlyTo({ ...target.defaultCamera, duration: 950 });
+        this.onToast?.(`API Planet → ${target.label}`, 'ok');
+        break;
+      }
+
       case 'SHOW_BALLOON': {
         const balloon = extractBalloonFromKml(p);
         this.sync.updateState({ rigBalloon: balloon, selectedFeature: null });

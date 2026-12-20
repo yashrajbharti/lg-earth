@@ -23,7 +23,7 @@ export function initApiDialog({ sync, receiver, onToast }) {
   const qrHintsEl = document.getElementById('api-qr-hints');
   let activeSnippetTab = 'curl';
   let serverOnline = false;
-  let detectedLanIps = [];
+  let detectedNgrokUrl = '';
 
   const QR_URL_STORAGE_KEY = 'lgweb.controllerRigUrl';
   const apiBase = `${window.location.origin}/api/lg-connection`;
@@ -121,36 +121,36 @@ curl -X POST ${directBase}/exec \\
 
     if (qrHintsEl) {
       const local = isLocalhostUrl(url);
-      const lanIp = detectedLanIps[0] || '';
+      const isHttps = url.startsWith('https://');
       const port = window.location.port || '3000';
-      const lanChips = [];
-      if (lanIp) {
-        const curLan = `http://${lanIp}:${port}`;
-        if (url !== curLan) {
-          lanChips.push(
-            `<button type="button" class="m3-chip-btn lg-qr-quick" data-qr-preset="${curLan}">Use LAN :${port}</button>`
-          );
-        }
-        if (port !== '3000') {
-          const prodLan = `http://${lanIp}:3000`;
-          if (url !== prodLan) {
-            lanChips.push(
-              `<button type="button" class="m3-chip-btn lg-qr-quick" data-qr-preset="${prodLan}">LAN :3000</button>`
-            );
-          }
-        }
+      const ngrokCmd = `ngrok http ${port}`;
+      const chips = [];
+
+      if (detectedNgrokUrl && url !== detectedNgrokUrl) {
+        chips.push(
+          `<button type="button" class="m3-chip-btn lg-qr-quick" data-qr-preset="${escapeHtml(detectedNgrokUrl)}">Use detected ngrok HTTPS</button>`
+        );
+      }
+      if (!isHttps) {
+        chips.push(
+          `<button type="button" class="m3-chip-btn lg-qr-quick" data-copy-cmd="${escapeHtml(ngrokCmd)}">Copy: ${escapeHtml(ngrokCmd)}</button>`
+        );
       }
 
-      if (local) {
+      if (isHttps) {
         qrHintsEl.innerHTML = `
-          <span class="lg-qr-warn">Phones can’t reach localhost — paste your <code>ngrok</code> HTTPS URL or pick LAN IP.</span>
-          ${lanChips.join('')}
+          <span class="lg-qr-ok">Ready to scan · HTTPS + wss://</span>
+          ${chips.join('')}
+        `;
+      } else if (local) {
+        qrHintsEl.innerHTML = `
+          <span class="lg-qr-warn">Run <code>${escapeHtml(ngrokCmd)}</code> and paste the <code>https://</code> URL.</span>
+          ${chips.join('')}
         `;
       } else {
-        const isHttps = url.startsWith('https://');
         qrHintsEl.innerHTML = `
-          <span class="lg-qr-ok">Ready to scan · ${isHttps ? 'HTTPS + wss:// + CORS enabled' : 'LAN HTTP + ws:// enabled'}</span>
-          ${lanChips.join('')}
+          <span class="lg-qr-warn">Use an <code>https://</code> URL (e.g. <code>ngrok</code>) for full live sync.</span>
+          ${chips.join('')}
         `;
       }
     }
@@ -179,10 +179,23 @@ curl -X POST ${directBase}/exec \\
       }
       renderQrCard();
       renderSnippet();
+      refreshStatus();
     });
   }
 
-  qrHintsEl?.addEventListener('click', (e) => {
+  qrHintsEl?.addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('[data-copy-cmd]');
+    if (copyBtn) {
+      const cmd = copyBtn.dataset.copyCmd || '';
+      try {
+        await navigator.clipboard.writeText(cmd);
+        onToast?.(`Copied "${cmd}"`, 'ok');
+      } catch {
+        onToast?.(`Run: ${cmd}`, 'info');
+      }
+      return;
+    }
+
     const btn = e.target.closest('[data-qr-preset]');
     if (!btn || !qrUrlInput) return;
     const preset = btn.dataset.qrPreset;
@@ -194,6 +207,7 @@ curl -X POST ${directBase}/exec \\
     }
     renderQrCard();
     renderSnippet();
+    refreshStatus();
   });
 
   document.getElementById('btn-qr-copy')?.addEventListener('click', async () => {
@@ -219,9 +233,19 @@ curl -X POST ${directBase}/exec \\
       if (res.ok) {
         serverOnline = true;
         const data = await res.json().catch(() => null);
-        if (Array.isArray(data?.lanIps)) {
-          detectedLanIps = data.lanIps;
+        if (typeof data?.ngrokUrl === 'string' && data.ngrokUrl.startsWith('https://')) {
+          detectedNgrokUrl = data.ngrokUrl;
+          // Auto-fill live ngrok HTTPS URL whenever the input is still localhost or plain http://
+          if (qrUrlInput && !getActivePublicOrigin().startsWith('https://')) {
+            qrUrlInput.value = detectedNgrokUrl;
+            try {
+              localStorage.setItem(QR_URL_STORAGE_KEY, detectedNgrokUrl);
+            } catch {
+              // Ignore storage errors
+            }
+          }
           renderQrCard();
+          renderSnippet();
         }
       } else {
         const pingRes = await fetch('/ping');
