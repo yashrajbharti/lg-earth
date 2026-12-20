@@ -385,19 +385,24 @@ export function encodeQrMatrix(text) {
 }
 
 /**
- * Renders a `qr-code-styling`-style vector SVG QR code with rounded dot modules,
- * squircle corner eyes with LG Web blue accents, and our centered LG Web globe emblem.
+ * Renders a high-scannability styled vector SVG QR code:
+ * - Rounded-square modules with crisp dark fill (zero thin gaps under monitor moiré)
+ * - Clean rounded finder eyes preserving exact 1:1:3:1:1 scanline ratios for phone scanners
+ * - Compact centered LG Earth emblem strictly inside ECC Q recovery margin (auto-omitted on
+ *   Version 7+ where ISO/IEC 18004 places a center alignment pattern).
  */
-export function renderQrSvg(text, { quietZone = 3.5, showLogo = true } = {}) {
-  const { size, modules } = encodeQrMatrix(text);
+export function renderQrSvg(text, { quietZone = 4, showLogo = true } = {}) {
+  const { size, version, modules } = encodeQrMatrix(text);
   const total = size + quietZone * 2;
   const center = total / 2;
 
-  // Keep logo cutout compact (~21% diameter => ~5% of modules, well inside ECC Level H's 30% margin!)
-  const logoRadius = showLogo ? Math.max(3.6, size * 0.115) : 0;
-  const cutoutRadius = showLogo ? logoRadius + 0.95 : 0;
+  // Version 7+ has an alignment pattern at the exact center — never cover it!
+  const allowLogo = showLogo && version <= 6;
+  // Keep logo cutout compact (~18% diameter => <= 6% of modules, huge safety margin inside ECC Q 25%)
+  const logoRadius = allowLogo ? size * 0.092 : 0;
+  const cutoutRadius = allowLogo ? logoRadius + 0.55 : 0;
 
-  // Build rounded dot modules (skipping the 3 finder eyes and center logo safe circle)
+  // Build crisp connected rounded-square modules (skipping finder eyes and logo safe circle)
   const dots = [];
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
@@ -405,28 +410,21 @@ export function renderQrSvg(text, { quietZone = 3.5, showLogo = true } = {}) {
       if (isFinderCell(r, c, size)) continue;
       const cx = quietZone + c + 0.5;
       const cy = quietZone + r + 0.5;
-      if (showLogo && Math.hypot(cx - center, cy - center) < cutoutRadius) continue;
+      if (allowLogo && Math.hypot(cx - center, cy - center) < cutoutRadius) continue;
 
-      // Crisp rounded dots (`qr-code-styling` classy-rounded / dots look)
-      const rightDark = c + 1 < size && modules[r][c + 1] === 1 && !isFinderCell(r, c + 1, size);
-      const leftDark = c - 1 >= 0 && modules[r][c - 1] === 1 && !isFinderCell(r, c - 1, size);
-      if (rightDark || leftDark) {
-        dots.push(
-          `<rect x="${(cx - 0.46).toFixed(2)}" y="${(cy - 0.43).toFixed(2)}" width="0.92" height="0.86" rx="0.34"/>`
-        );
-      } else {
-        dots.push(`<circle cx="${cx.toFixed(2)}" cy="${cy.toFixed(2)}" r="0.44"/>`);
-      }
+      dots.push(
+        `<rect x="${(quietZone + c - 0.02).toFixed(2)}" y="${(quietZone + r - 0.02).toFixed(2)}" width="1.04" height="1.04" rx="0.26"/>`
+      );
     }
   }
 
-  // Render the 3 styled squircle finder patterns (outer dark squircle + LG Web blue inner dot)
+  // Render the 3 styled finder eyes preserving crisp 1:1:3:1:1 ratios for Nimiq & native cameras
   const renderFinderEye = (top, left) => {
     const x = quietZone + left;
     const y = quietZone + top;
     return `
-      <rect x="${(x + 0.5).toFixed(2)}" y="${(y + 0.5).toFixed(2)}" width="6" height="6" rx="1.75" fill="none" stroke="url(#qr-ink)" stroke-width="1"/>
-      <rect x="${(x + 2).toFixed(2)}" y="${(y + 2).toFixed(2)}" width="3" height="3" rx="0.95" fill="url(#qr-eye)"/>
+      <rect x="${(x + 0.5).toFixed(2)}" y="${(y + 0.5).toFixed(2)}" width="6" height="6" rx="0.9" fill="none" stroke="url(#qr-ink)" stroke-width="1"/>
+      <rect x="${(x + 2).toFixed(2)}" y="${(y + 2).toFixed(2)}" width="3" height="3" rx="0.55" fill="url(#qr-eye)"/>
     `;
   };
 
@@ -435,15 +433,15 @@ export function renderQrSvg(text, { quietZone = 3.5, showLogo = true } = {}) {
     renderFinderEye(0, size - 7) +
     renderFinderEye(size - 7, 0);
 
-  // Embedded LG Web mesh-gradient globe emblem (scaled cleanly to center logoRadius)
+  // Embedded LG Earth mesh-gradient globe emblem (scaled cleanly to center logoRadius)
   const logoDiameter = logoRadius * 2;
   const logoScale = logoDiameter / 40;
   const logoX = (center - logoRadius).toFixed(2);
   const logoY = (center - logoRadius).toFixed(2);
 
-  const logoSvg = showLogo
+  const logoSvg = allowLogo
     ? `
-    <circle cx="${center.toFixed(2)}" cy="${center.toFixed(2)}" r="${(logoRadius + 0.55).toFixed(2)}" fill="#ffffff"/>
+    <circle cx="${center.toFixed(2)}" cy="${center.toFixed(2)}" r="${(logoRadius + 0.45).toFixed(2)}" fill="#ffffff"/>
     <g transform="translate(${logoX} ${logoY}) scale(${logoScale.toFixed(4)})">
       <g clip-path="url(#qr-lgw-clip)">
         <rect x="0" y="0" width="40" height="40" fill="#1A73E8"/>

@@ -3111,16 +3111,65 @@ body:not(.embedded-pane) #lg-balloon-overlay {
 }
 
 .lg-qr-box {
-  width: 136px;
-  height: 136px;
+  width: 172px;
+  height: 172px;
   flex-shrink: 0;
   border-radius: 18px;
   background: #ffffff;
-  padding: 5px;
+  padding: 6px;
   display: grid;
   place-items: center;
   overflow: hidden;
+  cursor: zoom-in;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
+}
+
+.lg-qr-zoom-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(6, 8, 12, 0.82);
+  backdrop-filter: blur(10px);
+  display: none;
+  place-items: center;
+  padding: 20px;
+  cursor: zoom-out;
+}
+
+.lg-qr-zoom-backdrop.open {
+  display: grid;
+}
+
+.lg-qr-zoom-card {
+  background: #ffffff;
+  padding: 16px;
+  border-radius: 26px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.lg-qr-zoom-svg {
+  width: min(300px, 76vw);
+  height: min(300px, 76vw);
+}
+
+.lg-qr-zoom-svg svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.lg-qr-zoom-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #334155;
+  max-width: min(300px, 76vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lg-qr-box svg {

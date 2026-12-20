@@ -15,7 +15,7 @@
 
 **LG Earth** replaces a physical Linux/Google Earth Liquid Galaxy hardware cluster with pure web standards (**MapLibre GL JS v5**, **deck.gl**, **WebGL**, **BroadcastChannel**, and **WebSockets**).
 
-Instead of SSHing out to a physical rig, **LG Earth _is_ the Liquid Galaxy rig**: point any existing Flutter controller, [LG Web 2.0](https://github.com/yashrajbharti/lg-web-2.0), GSoC project, AI agent, or `curl` script at `/api/lg-connection/*` and every linked browser tab or display synchronizes in real time.
+Instead of SSHing out to a physical rig, **LG Earth _is_ the Liquid Galaxy rig**: point any web or Flutter controller, GSoC project, AI agent, or `curl` script at `/api/lg-connection/*` and every linked browser tab or display synchronizes in real time.
 
 ---
 

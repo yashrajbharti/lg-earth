@@ -59,9 +59,37 @@ export function initApiDialog({ sync, receiver, onToast }) {
     return window.location.origin;
   }
 
+  const DEFAULT_CHANNEL = 'panoglobe-sync-v1';
+
+  /**
+   * Compresses ngrok/Cloudflare tunnel URLs & omits the default channel so the QR
+   * stays ultra-short (Version 2–3, chunky high-contrast modules) with zero redirect server!
+   * Decoded natively by controller QR scanners (and falls back cleanly to standard URL/JSON).
+   */
+  function buildCompactQrPayload() {
+    const url = getActivePublicOrigin();
+    const channel = sync.channelName || DEFAULT_CHANNEL;
+    let short = url;
+    try {
+      const u = new URL(url);
+      const host = u.host.toLowerCase();
+      if (u.protocol === 'https:') {
+        if (host.endsWith('.ngrok-free.app')) short = `ng:${host.slice(0, -'.ngrok-free.app'.length)}`;
+        else if (host.endsWith('.ngrok-free.dev')) short = `nd:${host.slice(0, -'.ngrok-free.dev'.length)}`;
+        else if (host.endsWith('.ngrok.app')) short = `na:${host.slice(0, -'.ngrok.app'.length)}`;
+        else if (host.endsWith('.ngrok.io')) short = `ni:${host.slice(0, -'.ngrok.io'.length)}`;
+        else if (host.endsWith('.trycloudflare.com')) short = `cf:${host.slice(0, -'.trycloudflare.com'.length)}`;
+        else short = `h:${host}`;
+      }
+    } catch {
+      // Keep raw URL fallback
+    }
+    return channel && channel !== DEFAULT_CHANNEL ? `${short}|${channel}` : short;
+  }
+
   function buildQrPayloadString() {
     const url = getActivePublicOrigin();
-    const channel = sync.channelName || 'panoglobe-sync-v1';
+    const channel = sync.channelName || DEFAULT_CHANNEL;
     return JSON.stringify({ url, channel });
   }
 
@@ -109,11 +137,12 @@ curl -X POST ${directBase}/exec \\
     if (qrChannelEl) qrChannelEl.textContent = channel;
 
     const url = getActivePublicOrigin();
-    const payload = buildQrPayloadString();
+    const qrPayload = buildCompactQrPayload();
 
     if (qrBoxEl) {
+      qrBoxEl.title = 'Click to enlarge QR code for scanning';
       try {
-        qrBoxEl.innerHTML = renderQrSvg(payload);
+        qrBoxEl.innerHTML = renderQrSvg(qrPayload);
       } catch {
         qrBoxEl.innerHTML = `<span class="ms" style="color:#0e1012;font-size:28px;">qr_code_2</span>`;
       }
@@ -217,6 +246,29 @@ curl -X POST ${directBase}/exec \\
     } catch {
       onToast?.('Clipboard unavailable', 'warn');
     }
+  });
+
+  // Click QR box to show a crisp enlarged 280px scan view
+  qrBoxEl?.addEventListener('click', () => {
+    let zoomEl = document.getElementById('lg-qr-zoom-backdrop');
+    if (!zoomEl) {
+      zoomEl = document.createElement('div');
+      zoomEl.id = 'lg-qr-zoom-backdrop';
+      zoomEl.className = 'lg-qr-zoom-backdrop';
+      zoomEl.innerHTML = `
+        <div class="lg-qr-zoom-card">
+          <div class="lg-qr-zoom-svg" id="lg-qr-zoom-svg"></div>
+          <div class="lg-qr-zoom-meta" id="lg-qr-zoom-meta"></div>
+        </div>
+      `;
+      zoomEl.addEventListener('click', () => zoomEl.classList.remove('open'));
+      document.body.appendChild(zoomEl);
+    }
+    const svgWrap = zoomEl.querySelector('#lg-qr-zoom-svg');
+    const metaEl = zoomEl.querySelector('#lg-qr-zoom-meta');
+    if (svgWrap) svgWrap.innerHTML = renderQrSvg(buildCompactQrPayload());
+    if (metaEl) metaEl.textContent = getActivePublicOrigin();
+    zoomEl.classList.add('open');
   });
 
   function renderSnippet() {
