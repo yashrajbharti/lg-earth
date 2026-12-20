@@ -1,6 +1,7 @@
 import { getSampleKmlsForPlanet } from '../kml/sampleKml.js';
 import { PLANETS } from '../map/planetaryData.js';
 import { renderQrSvg } from './qrCode.js';
+import { createAutoMarquee } from './marquee.js';
 
 /**
  * Material 3 Expressive **LGWeb Rig API Receiver & Starter Template Console**.
@@ -13,7 +14,9 @@ export function initApiDialog({ sync, receiver, onToast }) {
   const backdrop = document.getElementById('api-modal-backdrop');
   if (!backdrop) return { open: () => {}, close: () => {}, refreshLogs: () => {}, refreshStatus: () => {} };
 
-  const statusBanner = document.getElementById('api-dialog-status');
+  const statusDot = document.getElementById('api-dialog-status-dot');
+  const statusTextEl = document.getElementById('api-dialog-status-text');
+  const statusMarquee = createAutoMarquee(statusTextEl, { speedPxPerSec: 40, gapPx: 48 });
   const logListEl = document.getElementById('api-log-list');
   const snippetEl = document.getElementById('api-snippet-box');
   const execInput = document.getElementById('api-exec-input');
@@ -316,11 +319,15 @@ curl -X POST ${directBase}/exec \\
     const isLive = serverOnline || wsState === 'connected';
     const directBase = `${getActivePublicOrigin()}/api/lg-connection`;
 
-    if (statusBanner) {
-      statusBanner.innerHTML = isLive
-        ? `<span class="m3-status-dot ok"></span> <strong>RIG API LISTENING</strong> — <code>${directBase}/*</code> · ${screens} screen${screens === 1 ? '' : 's'} linked`
-        : `<span class="m3-status-dot warn"></span> <strong>BROWSER-ONLY MODE</strong> — Start <code>npm run server</code> to accept external HTTP/API requests on <code>:3000</code>`;
+    if (statusDot) {
+      statusDot.className = `m3-status-dot ${isLive ? 'ok' : 'warn'}`;
     }
+
+    statusMarquee.setHtml(
+      isLive
+        ? `<strong>RIG API LISTENING</strong> — <code>${escapeHtml(directBase)}/*</code> · ${screens} screen${screens === 1 ? '' : 's'} linked`
+        : `<strong>BROWSER-ONLY MODE</strong> — Start <code>npm run server</code> to accept external HTTP/API requests on <code>:3000</code>`
+    );
 
     const headerBtn = document.getElementById('btn-open-api');
     if (headerBtn) {
@@ -395,8 +402,10 @@ curl -X POST ${directBase}/exec \\
     refreshPlanetLabels();
     renderQrCard();
     renderSnippet();
+    refreshStatus();
     refreshLogs();
     checkApiServer();
+    requestAnimationFrame(() => statusMarquee.measure());
   }
 
   function close() {
