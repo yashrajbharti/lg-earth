@@ -77,6 +77,17 @@ export function computeHorizontalFovDeg(width, height, bezelPx = 0) {
   return 2 * Math.atan(Math.tan(vFovRad / 2) * effectiveAspect) * RAD2DEG;
 }
 
+function greatCircleDistanceMeters(lng1, lat1, lng2, lat2) {
+  const p1 = lat1 * DEG2RAD;
+  const p2 = lat2 * DEG2RAD;
+  const dp = (lat2 - lat1) * DEG2RAD;
+  const dl = wrapLng(lng2 - lng1) * DEG2RAD;
+  const a =
+    Math.sin(dp / 2) * Math.sin(dp / 2) +
+    Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) * Math.sin(dl / 2);
+  return 2 * EARTH_RADIUS_M * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
+}
+
 export class PanoramicCamera {
   constructor(map, stageEl, options = {}) {
     this.map = map;
@@ -382,27 +393,69 @@ export class PanoramicCamera {
     const startBearing = start.bearing || 0;
     const dBearing = normalizeBearing(end.bearing - startBearing);
 
+    // Google Earth–style parabolic bounce arc for non-smooth flights (`<gx:flyToMode>bounce</gx:flyToMode>`,
+    // presets, search, controller FlyTo): pulls smoothly out into space proportional to ground distance,
+    // sweeps across the globe at orbital altitude, and dives back in to the target!
+    // `<gx:flyToMode>smooth</gx:flyToMode>` (`target.smooth === true`) glides directly with zero bounce.
+    let zoomDip = 0;
+    if (!target.smooth) {
+      const distM = greatCircleDistanceMeters(startLng, startLat, end.center[0], end.center[1]);
+      if (distM > 500) {
+        const midLat = (startLat + end.center[1]) / 2;
+        const cosLat = Math.max(0.25, Math.cos(midLat * DEG2RAD));
+        const apexZoom = Math.max(
+          2.05,
+          Math.min(18, Math.log2((40075016 * cosLat) / (distM * 0.85)))
+        );
+        const midZoom = (start.zoom + end.zoom) / 2;
+        if (apexZoom < midZoom - 0.35) {
+          zoomDip = midZoom - apexZoom;
+        }
+      }
+    }
+
     const t0 = performance.now();
 
     const step = (now) => {
       const raw = Math.min(1, (now - t0) / duration);
-      const t = target.smooth
+      // Cubic ease-in-out for zoom/bearing/pitch; stronger S-curve for horizontal motion during big
+      // bounce arcs so the camera lifts cleanly UP before sweeping across the globe, then dives IN!
+      const tEase = target.smooth
         ? raw
         : raw < 0.5
         ? 4 * raw * raw * raw
         : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+      const tPos =
+        !target.smooth && zoomDip > 1.5
+          ? raw < 0.5
+            ? 8 * raw * raw * raw * raw
+            : 1 - Math.pow(-2 * raw + 2, 4) / 2
+          : tEase;
 
       const done = raw >= 1;
-      const cur = done
-        ? { ...end }
-        : {
-            center: [wrapLng(startLng + dLng * t), clampLat(startLat + dLat * t)],
-            zoom: start.zoom + (end.zoom - start.zoom) * t,
-            bearing: normalizeBearing(startBearing + dBearing * t),
-            pitch: start.pitch + (end.pitch - start.pitch) * t,
-            roll: 0,
-            projection: end.projection,
-          };
+      let cur;
+      if (done) {
+        cur = { ...end };
+      } else {
+        const baseZoom = start.zoom + (end.zoom - start.zoom) * tEase;
+        const arcBell = zoomDip > 0 ? Math.sin(Math.PI * raw) : 0;
+        const curZoom = Math.max(1.2, baseZoom - zoomDip * arcBell);
+
+        // Relax steep 3D tilt slightly while high in orbital apex, then tilt back into 3D on descent
+        const basePitch = start.pitch + (end.pitch - start.pitch) * tEase;
+        const orbitalFactor =
+          zoomDip > 1.5 ? Math.max(0, Math.min(1, (7.5 - curZoom) / 5.0)) * arcBell : 0;
+        const curPitch = basePitch * (1 - 0.58 * orbitalFactor);
+
+        cur = {
+          center: [wrapLng(startLng + dLng * tPos), clampLat(startLat + dLat * tPos)],
+          zoom: curZoom,
+          bearing: normalizeBearing(startBearing + dBearing * tEase),
+          pitch: curPitch,
+          roll: 0,
+          projection: end.projection,
+        };
+      }
 
       this.applyMasterCamera(cur, { preserveFly: true });
       if (onFrameMaster) onFrameMaster(cur, done);
