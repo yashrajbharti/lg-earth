@@ -27,6 +27,8 @@ import {
   parseUploadedGeoFile,
   parseKmlString,
 } from './kml/kmlParser.js';
+import { createKmlModelLayer } from './kml/kmlModelLayer.js';
+import { createKmlPlayer, evaluateKmlFrame } from './kml/kmlPlayer.js';
 import { SAMPLE_KMLS } from './kml/sampleKml.js';
 import { LgRigReceiver } from './lg/lgReceiver.js';
 import { initApiDialog } from './ui/apiDialog.js';
@@ -146,12 +148,14 @@ skybox.start();
 
 // 4. LGWeb Incoming API Receiver (THIS browser rig receives HTTP / LG commands!)
 let apiDialog = null;
+let kmlPlayer = null;
 const receiver = new LgRigReceiver({
   sync,
   camera: panoCamera,
   onToast: showToast,
   onCommandLog: (logs) => apiDialog?.refreshLogs(logs),
   onOrbitFeature: (opts) => startOrbitAround(opts),
+  getKmlPlayer: () => kmlPlayer,
 });
 
 apiDialog = initApiDialog({
@@ -294,70 +298,170 @@ function syncCablesLayer() {
   });
 }
 
+let activeKmlModels = [];
+const activeGroundOverlayIds = new Set();
+
+const kmlModelLayer = createKmlModelLayer({
+  getActiveModels: () => activeKmlModels,
+});
+
+function resolveGroundOverlayUrl(ov) {
+  if (!ov?.href) return null;
+  const href = ov.href.trim();
+  if (href.startsWith('data:') || /^https?:\/\//i.test(href)) return href;
+  const assets = ov.assets || {};
+  const norm = href.replace(/^\.\//, '').replace(/\\/g, '/');
+  if (assets[norm]) return assets[norm];
+  const lower = norm.toLowerCase();
+  const base = lower.split('/').pop();
+  for (const [k, v] of Object.entries(assets)) {
+    const kl = k.replace(/^\.\//, '').toLowerCase();
+    if (kl === lower || kl.endsWith(`/${base}`) || kl === base) return v;
+  }
+  return href;
+}
+
+function syncKmlGroundOverlays(overlays = []) {
+  if (!styleReady) return;
+  const wanted = new Map();
+  for (const ov of overlays) {
+    const url = resolveGroundOverlayUrl(ov);
+    if (!url || !ov.coordinates?.length) continue;
+    const key = `lgearth-kml-ov-${ov.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+    wanted.set(key, { ...ov, url });
+  }
+
+  for (const oldKey of Array.from(activeGroundOverlayIds)) {
+    if (!wanted.has(oldKey)) {
+      if (map.getLayer(oldKey)) map.removeLayer(oldKey);
+      if (map.getSource(oldKey)) map.removeSource(oldKey);
+      activeGroundOverlayIds.delete(oldKey);
+    }
+  }
+
+  const beforeId = map.getLayer('panoearth-kml-fill') ? 'panoearth-kml-fill' : undefined;
+  for (const [key, ov] of wanted.entries()) {
+    if (map.getSource(key)) {
+      if (map.getLayer(key)) {
+        map.setPaintProperty(key, 'raster-opacity', ov.opacity ?? 0.85);
+      }
+      continue;
+    }
+    try {
+      map.addSource(key, {
+        type: 'image',
+        url: ov.url,
+        coordinates: ov.coordinates,
+      });
+      map.addLayer(
+        {
+          id: key,
+          type: 'raster',
+          source: key,
+          paint: {
+            'raster-opacity': ov.opacity ?? 0.85,
+            'raster-fade-duration': 0,
+          },
+        },
+        beforeId
+      );
+      activeGroundOverlayIds.add(key);
+    } catch {
+      // Ignore malformed ground overlay coordinates/URLs
+    }
+  }
+}
+
 function syncKmlLayers() {
   if (!styleReady) return;
-  const docs = (sync.state.kmlDocs || []).filter((d) => d.visible);
-  const allFeatures = docs.flatMap((d) => d.geojson?.features || []);
-  const fc = { type: 'FeatureCollection', features: allFeatures };
+  const frame = evaluateKmlFrame(
+    sync.state.kmlDocs || [],
+    sync.state.kmlTimeline,
+    sync.state.kmlOverrides
+  );
+  const prevModelCount = activeKmlModels.length;
+  activeKmlModels = frame.models;
+  const fc = frame.geojson;
 
   const existing = map.getSource('panoearth-kml');
   if (existing) {
     existing.setData(fc);
-    return;
+  } else {
+    map.addSource('panoearth-kml', { type: 'geojson', data: fc });
+
+    map.addLayer({
+      id: 'panoearth-kml-fill',
+      type: 'fill',
+      source: 'panoearth-kml',
+      filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['!=', ['get', 'extrude'], true]],
+      paint: {
+        'fill-color': ['coalesce', ['get', 'fill'], '#38bdf8'],
+        'fill-opacity': ['coalesce', ['get', 'fillOpacity'], 0.32],
+      },
+    });
+
+    map.addLayer({
+      id: 'panoearth-kml-extrude',
+      type: 'fill-extrusion',
+      source: 'panoearth-kml',
+      filter: ['all', ['==', ['geometry-type'], 'Polygon'], ['==', ['get', 'extrude'], true]],
+      paint: {
+        'fill-extrusion-color': ['coalesce', ['get', 'fill'], '#38bdf8'],
+        'fill-extrusion-height': ['coalesce', ['get', 'extrudeHeight'], 40],
+        'fill-extrusion-base': 0,
+        'fill-extrusion-opacity': ['max', ['coalesce', ['get', 'fillOpacity'], 0.72], 0.55],
+      },
+    });
+
+    map.addLayer({
+      id: 'panoearth-kml-line-glow',
+      type: 'line',
+      source: 'panoearth-kml',
+      filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': ['coalesce', ['get', 'stroke'], '#38bdf8'],
+        'line-width': ['+', ['coalesce', ['get', 'strokeWidth'], 3], 5],
+        'line-blur': 4,
+        'line-opacity': 0.36,
+      },
+    });
+
+    map.addLayer({
+      id: 'panoearth-kml-line',
+      type: 'line',
+      source: 'panoearth-kml',
+      filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': ['coalesce', ['get', 'stroke'], '#38bdf8'],
+        'line-width': ['coalesce', ['get', 'strokeWidth'], 3],
+        'line-opacity': ['coalesce', ['get', 'strokeOpacity'], 0.95],
+      },
+    });
+
+    map.addLayer({
+      id: 'panoearth-kml-points',
+      type: 'circle',
+      source: 'panoearth-kml',
+      filter: ['==', ['geometry-type'], 'Point'],
+      paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 6, 12, 9],
+        'circle-color': ['coalesce', ['get', 'pointColor'], '#fbbc04'],
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-width': 2.2,
+      },
+    });
   }
 
-  map.addSource('panoearth-kml', { type: 'geojson', data: fc });
+  syncKmlGroundOverlays(frame.groundOverlays);
 
-  map.addLayer({
-    id: 'panoearth-kml-fill',
-    type: 'fill',
-    source: 'panoearth-kml',
-    filter: ['==', ['geometry-type'], 'Polygon'],
-    paint: {
-      'fill-color': ['coalesce', ['get', 'fill'], '#38bdf8'],
-      'fill-opacity': ['coalesce', ['get', 'fillOpacity'], 0.32],
-    },
-  });
-
-  map.addLayer({
-    id: 'panoearth-kml-line-glow',
-    type: 'line',
-    source: 'panoearth-kml',
-    filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': ['coalesce', ['get', 'stroke'], '#38bdf8'],
-      'line-width': ['+', ['coalesce', ['get', 'strokeWidth'], 3], 5],
-      'line-blur': 4,
-      'line-opacity': 0.36,
-    },
-  });
-
-  map.addLayer({
-    id: 'panoearth-kml-line',
-    type: 'line',
-    source: 'panoearth-kml',
-    filter: ['in', ['geometry-type'], ['literal', ['LineString', 'Polygon']]],
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: {
-      'line-color': ['coalesce', ['get', 'stroke'], '#38bdf8'],
-      'line-width': ['coalesce', ['get', 'strokeWidth'], 3],
-      'line-opacity': ['coalesce', ['get', 'strokeOpacity'], 0.95],
-    },
-  });
-
-  map.addLayer({
-    id: 'panoearth-kml-points',
-    type: 'circle',
-    source: 'panoearth-kml',
-    filter: ['==', ['geometry-type'], 'Point'],
-    paint: {
-      'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 6, 12, 9],
-      'circle-color': ['coalesce', ['get', 'pointColor'], '#fbbc04'],
-      'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 2.2,
-    },
-  });
+  if (!map.getLayer(kmlModelLayer.id)) {
+    map.addLayer(kmlModelLayer);
+  }
+  if (activeKmlModels.length > 0 || prevModelCount > 0) {
+    map.triggerRepaint();
+  }
 }
 
 function syncPlanetaryGridLayer() {
@@ -763,6 +867,7 @@ map.on('click', (e) => {
     'lgweb-planetary-points',
     'panoearth-kml-points',
     'panoearth-kml-line',
+    'panoearth-kml-extrude',
     'panoearth-kml-fill',
     'lgearth-cables-core',
   ].filter((id) => Boolean(map.getLayer(id)));
@@ -827,6 +932,19 @@ map.on('click', (e) => {
 
 // ---------- KML Import / Sample / Export Helpers ----------
 
+function formatKmlSummary(doc) {
+  const bits = [];
+  const fCount = doc.geojson?.features?.length || 0;
+  const mCount = doc.models?.length || 0;
+  const trCount = doc.tracks?.length || 0;
+  const tCount = doc.tours?.length || 0;
+  if (fCount) bits.push(`${fCount} feature${fCount > 1 ? 's' : ''}`);
+  if (mCount) bits.push(`${mCount} 3D model${mCount > 1 ? 's' : ''}`);
+  if (trCount) bits.push(`${trCount} track${trCount > 1 ? 's' : ''}`);
+  if (tCount) bits.push(`${tCount} tour${tCount > 1 ? 's' : ''}`);
+  return bits.join(' · ') || 'ready';
+}
+
 async function importGeoFiles(files) {
   const newDocs = [];
   for (const file of files) {
@@ -841,18 +959,25 @@ async function importGeoFiles(files) {
   const combined = [...(sync.state.kmlDocs || []), ...newDocs];
   sync.updateState({ kmlDocs: combined });
   const latest = newDocs[newDocs.length - 1];
-  showToast(`Loaded "${latest.name}" (${latest.geojson.features.length} features) · synced to all tabs`, 'ok');
+  showToast(`Loaded "${latest.name}" (${formatKmlSummary(latest)}) · synced to all tabs`, 'ok');
   if (latest.lookAt) sync.broadcastFlyTo(latest.lookAt);
 }
 
 function loadSampleKml(sampleId) {
   const sample = SAMPLE_KMLS.find((s) => s.id === sampleId) || SAMPLE_KMLS[0];
   try {
-    const doc = parseKmlString(sample.kml, sample.fileName);
+    const doc = parseKmlString(sample.kml, sample.fileName, {
+      assets: sample.assets || {},
+    });
     const existing = (sync.state.kmlDocs || []).filter((d) => d.fileName !== sample.fileName);
-    sync.updateState({ kmlDocs: [...existing, doc] });
-    showToast(`Loaded "${doc.name}" across all panoramic screens`, 'ok');
-    if (doc.lookAt) sync.broadcastFlyTo(doc.lookAt);
+    kmlPlayer.stopTour(true);
+    sync.updateState({ kmlDocs: [...existing, doc], kmlOverrides: null });
+    if (sample.autoPlayTour && doc.tours?.length) {
+      kmlPlayer.startTour(doc.id, doc.tours[0].id);
+    } else {
+      showToast(`Loaded "${doc.name}" (${formatKmlSummary(doc)}) across all screens`, 'ok');
+      if (doc.lookAt) sync.broadcastFlyTo(doc.lookAt);
+    }
   } catch (err) {
     showToast(`Sample KML error: ${err.message}`, 'err');
   }
@@ -931,12 +1056,24 @@ function addNextScreenTab() {
   }
 }
 
+// 5b. Synced KML Timeline (`<TimeStamp>`, `<TimeSpan>`, `<gx:Track>`) & `<gx:Tour>` Playlist Engine
+kmlPlayer = createKmlPlayer({
+  sync,
+  isAuthoritative: () => receiver.isAuthoritativeScreen(),
+  onSelectPlacemark: (pm) => {
+    handlePick({ type: 'kml', ...pm });
+    if (!pm.skipFly && pm.lookAt) sync.broadcastFlyTo(pm.lookAt);
+  },
+  onToast: showToast,
+});
+
 // 6. Initialize Material 3 Expressive + Google Earth HUD
 const hud = initHud({
   sync,
   feeds,
   camera: panoCamera,
   apiDialog,
+  kmlPlayer,
   isEmbedded,
   startHidden,
   onAddScreenTab: addNextScreenTab,
@@ -946,7 +1083,7 @@ const hud = initHud({
   onOrbitKml: startOrbitAround,
   onSelectKmlPlacemark: (pm) => {
     handlePick({ type: 'kml', ...pm });
-    if (pm.lookAt) sync.broadcastFlyTo(pm.lookAt);
+    if (!pm.skipFly && pm.lookAt) sync.broadcastFlyTo(pm.lookAt);
   },
   onToggleStreetCoverage: (on) => {
     streetCoverageOn = Boolean(on);
@@ -993,6 +1130,9 @@ for (const ev of ['mousedown', 'touchstart', 'wheel']) {
       panoCamera.cancelFly();
       if (sync.state.rigOrbit?.active) {
         sync.updateState({ rigOrbit: { active: false, target: null } });
+      }
+      if (sync.state.kmlTour?.playing) {
+        sync.updateState({ kmlTour: { ...sync.state.kmlTour, playing: false } });
       }
     },
     { passive: true }
@@ -1045,7 +1185,8 @@ function applyThemeChange(nextThemeId) {
 }
 
 sync.on('camera', (masterCam) => {
-  orbitResumeAt = Date.now() + 2200;
+  orbitResumeAt = Date.now() + 2600;
+  panoCamera.cancelFly();
   panoCamera.applyMasterCamera(masterCam);
   hud.refreshCoords(masterCam);
   syncSkybox(masterCam);
@@ -1071,6 +1212,17 @@ sync.on('flyTo', (fly) => {
 });
 
 sync.on('state', ({ state, patch }) => {
+  // Fast path for 12Hz synced timeline / AnimatedUpdate playback frames so we never rebuild DOM lists!
+  const patchKeys = Object.keys(patch || {});
+  if (
+    patchKeys.length > 0 &&
+    patchKeys.every((k) => k === 'kmlTimeline' || k === 'kmlOverrides')
+  ) {
+    syncKmlLayers();
+    hud.refreshKmlPlayback();
+    return;
+  }
+
   if (patch.rig?.mode) {
     userLockedMode = true;
   }
@@ -1108,8 +1260,22 @@ sync.on('state', ({ state, patch }) => {
     syncPlanetaryLandmarksLayer();
   }
   if (patch.kmlDocs !== undefined) {
+    if (receiver.isAuthoritativeScreen()) {
+      kmlPlayer.syncTimelineBoundsFromDocs();
+      const activeTour = state.kmlTour;
+      if (activeTour?.active) {
+        const stillThere = (state.kmlDocs || []).some((d) => d.id === activeTour.docId && d.visible);
+        if (!stillThere) kmlPlayer.stopTour(true);
+      }
+    }
     syncKmlLayers();
     hud.refreshFeeds();
+  } else if (
+    patch.kmlTimeline !== undefined ||
+    patch.kmlTour !== undefined ||
+    patch.kmlOverrides !== undefined
+  ) {
+    syncKmlLayers();
   }
   if (patch.planet !== undefined && state.planet !== 'earth') {
     streetCoverageOn = false;
@@ -1206,6 +1372,9 @@ const kbNav = new KeyboardNavigator({
     if (sync.state.rigOrbit?.active) {
       sync.updateState({ rigOrbit: { active: false, target: null, label: null, sourceId: null } });
     }
+    if (sync.state.kmlTour?.playing) {
+      sync.updateState({ kmlTour: { ...sync.state.kmlTour, playing: false } });
+    }
   },
   onSnapNorth: () => {
     const cur = panoCamera.localToMaster();
@@ -1226,6 +1395,12 @@ function tickAutoOrbit(now) {
   requestAnimationFrame(tickAutoOrbit);
   const dt = Math.min((now - lastOrbitFrame) / 1000, 0.1);
   lastOrbitFrame = now;
+
+  // 0. Synced KML Timeline (`<TimeStamp>`, `<TimeSpan>`, `<gx:Track>`) & `<gx:Tour>` Playlist Engine
+  if (kmlPlayer.tick(dt)) {
+    syncKmlLayers();
+    hud.refreshKmlTimelineTick();
+  }
 
   // 1. Continuous 60 FPS Keyboard Flight (Arrows / WASD / Q/E / Shift+Arrows / +/-)
   if (kbNav.hasActiveMotion() && !sync.state.streetView?.active) {
@@ -1262,6 +1437,7 @@ function tickAutoOrbit(now) {
     !sync.state.fx.autoOrbit ||
     !receiver.isAuthoritativeScreen() ||
     sync.state.streetView?.active ||
+    sync.state.kmlTour?.playing ||
     streetCoverageOn ||
     panoCamera._activeFly ||
     isUserDragging ||
@@ -1275,7 +1451,7 @@ function tickAutoOrbit(now) {
 
   const degPerSec = 4.2 / Math.pow(2, Math.max(0, cur.zoom - 2.35));
   const nextLng = (((cur.center[0] + degPerSec * dt + 180) % 360) + 360) % 360 - 180;
-  const nextCam = { ...cur, center: [nextLng, cur.center[1]] };
+  const nextCam = { ...cur, center: [nextLng, cur.center[1]], autoRotate: true };
   panoCamera.applyMasterCamera(nextCam);
   sync.broadcastCamera(nextCam);
   syncSkybox(nextCam);

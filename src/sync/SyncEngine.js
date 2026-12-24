@@ -37,6 +37,9 @@ export const DEFAULT_STATE = {
     autoOrbit: true,
   },
   kmlDocs: [],          // Synced KML/KMZ/GeoJSON overlays across all Chrome tabs
+  kmlTimeline: null,    // Synced KML timeline state { active, playing, currentMs, minMs, maxMs, speed, loop }
+  kmlTour: null,        // Synced <gx:Tour> playlist playback state { active, playing, docId, tourId, tourName, stepIndex, totalSteps, stepLabel }
+  kmlOverrides: null,   // Synced <gx:AnimatedUpdate> runtime overrides { models: {}, hiddenPlacemarks: {} }
   rigLogo: null,        // Liquid Galaxy leftmost-screen (-1) ScreenOverlay logo
   rigBalloon: null,     // Liquid Galaxy rightmost-screen (+1) HTML KML balloon
   rigOrbit: null,       // Active 360° orbit state { active, target }
@@ -221,7 +224,11 @@ export class SyncEngine {
    * Broadcast canonical master camera state (throttled to ~60Hz rAF cadence).
    */
   broadcastCamera(camera, immediate = false) {
-    this.state.camera = { ...this.state.camera, ...camera };
+    this.state.camera = {
+      ...this.state.camera,
+      ...camera,
+      autoRotate: Boolean(camera?.autoRotate),
+    };
     const now = performance.now();
     if (immediate || now - this._lastCamBroadcast >= 14) {
       this._lastCamBroadcast = now;
@@ -253,6 +260,7 @@ export class SyncEngine {
       ...(target.bearing !== undefined ? { bearing: target.bearing } : {}),
       ...(target.pitch !== undefined ? { pitch: target.pitch } : {}),
       ...(target.projection ? { projection: target.projection } : {}),
+      autoRotate: false,
     };
     this._send({ type: 'FLY_TO', fly });
     this._emit('flyTo', fly);
@@ -268,6 +276,9 @@ export class SyncEngine {
     if (patch.planet !== undefined) this.state.planet = patch.planet;
     if (patch.theme !== undefined) this.state.theme = patch.theme;
     if (patch.kmlDocs !== undefined) this.state.kmlDocs = patch.kmlDocs;
+    if (patch.kmlTimeline !== undefined) this.state.kmlTimeline = patch.kmlTimeline;
+    if (patch.kmlTour !== undefined) this.state.kmlTour = patch.kmlTour;
+    if (patch.kmlOverrides !== undefined) this.state.kmlOverrides = patch.kmlOverrides;
     if (patch.rigLogo !== undefined) this.state.rigLogo = patch.rigLogo;
     if (patch.rigBalloon !== undefined) this.state.rigBalloon = patch.rigBalloon;
     if (patch.rigOrbit !== undefined) this.state.rigOrbit = patch.rigOrbit;
@@ -375,6 +386,9 @@ export class SyncEngine {
         if (p.planet !== undefined) this.state.planet = p.planet;
         if (p.theme !== undefined) this.state.theme = p.theme;
         if (p.kmlDocs !== undefined) this.state.kmlDocs = p.kmlDocs;
+        if (p.kmlTimeline !== undefined) this.state.kmlTimeline = p.kmlTimeline;
+        if (p.kmlTour !== undefined) this.state.kmlTour = p.kmlTour;
+        if (p.kmlOverrides !== undefined) this.state.kmlOverrides = p.kmlOverrides;
         if (p.rigLogo !== undefined) this.state.rigLogo = p.rigLogo;
         if (p.rigBalloon !== undefined) this.state.rigBalloon = p.rigBalloon;
         if (p.rigOrbit !== undefined) this.state.rigOrbit = p.rigOrbit;

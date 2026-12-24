@@ -386,7 +386,11 @@ export class PanoramicCamera {
 
     const step = (now) => {
       const raw = Math.min(1, (now - t0) / duration);
-      const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+      const t = target.smooth
+        ? raw
+        : raw < 0.5
+        ? 4 * raw * raw * raw
+        : 1 - Math.pow(-2 * raw + 2, 3) / 2;
 
       const done = raw >= 1;
       const cur = done

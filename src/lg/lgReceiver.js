@@ -1,4 +1,4 @@
-import { parseKmlString, rangeToMapLibreZoom } from '../kml/kmlParser.js';
+import { parseKmlString, extractKmzArchive, rangeToMapLibreZoom } from '../kml/kmlParser.js';
 import { PLANETS } from '../map/planetaryData.js';
 import { renderInspector } from '../ui/inspector.js';
 
@@ -59,12 +59,13 @@ export function extractBalloonFromKml(payload = {}) {
 }
 
 export class LgRigReceiver {
-  constructor({ sync, camera, onToast, onCommandLog, onOrbitFeature }) {
+  constructor({ sync, camera, onToast, onCommandLog, onOrbitFeature, getKmlPlayer }) {
     this.sync = sync;
     this.camera = camera;
     this.onToast = onToast;
     this.onCommandLog = onCommandLog;
     this.onOrbitFeature = onOrbitFeature;
+    this.getKmlPlayer = getKmlPlayer;
     this.logs = [];
     this._processedIds = new Set();
     this._orbitTarget = null;
@@ -140,18 +141,120 @@ export class LgRigReceiver {
       }
 
       case 'SEND_KML': {
-        if (!p.kml) return;
-        try {
-          const doc = parseKmlString(p.kml, p.filename || 'api-upload.kml');
-          const existing = (this.sync.state.kmlDocs || []).filter(
-            (d) => d.fileName !== doc.fileName
-          );
-          this.sync.updateState({ kmlDocs: [...existing, doc] });
-          if (doc.lookAt) this.sync.broadcastFlyTo(doc.lookAt);
-          this.onToast?.(`API KML rendered: "${doc.name}" (${doc.geojson.features.length} features)`, 'ok');
-        } catch (err) {
-          this.onToast?.(`Incoming KML parse error: ${err.message}`, 'err');
+        if (!p.kml && !p.kmzBase64) return;
+        const ingestKml = async () => {
+          try {
+            let doc;
+            if (p.kmzBase64) {
+              const bin = atob(p.kmzBase64);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              const { kmlText, assets } = await extractKmzArchive(bytes.buffer);
+              doc = parseKmlString(kmlText, p.filename || 'api-upload.kmz', {
+                assets: { ...assets, ...(p.assets || {}) },
+              });
+            } else {
+              doc = parseKmlString(p.kml, p.filename || 'api-upload.kml', {
+                assets: p.assets || {},
+              });
+            }
+
+            const kmlPlayer = this.getKmlPlayer?.();
+            kmlPlayer?.stopTour(true);
+            const nextDocs = p.replace
+              ? [doc]
+              : [...(this.sync.state.kmlDocs || []).filter((d) => d.fileName !== doc.fileName), doc];
+            this.sync.updateState({
+              kmlDocs: nextDocs,
+              kmlOverrides: null,
+              selectedFeature: null,
+            });
+
+            // Auto-trigger <gx:Tour> playlists cleanly when pushed from any LG Controller!
+            const shouldAutoTour = Boolean(doc.tours?.length) && p.autoPlayTour !== false;
+            if (shouldAutoTour && kmlPlayer) {
+              kmlPlayer.startTour(doc.id, doc.tours[0].id);
+            } else if (doc.lookAt) {
+              this.sync.broadcastFlyTo(doc.lookAt);
+            }
+
+            const bits = [];
+            if (doc.geojson?.features?.length) bits.push(`${doc.geojson.features.length} features`);
+            if (doc.models?.length) bits.push(`${doc.models.length} 3D model${doc.models.length > 1 ? 's' : ''}`);
+            if (doc.tracks?.length) bits.push(`${doc.tracks.length} track${doc.tracks.length > 1 ? 's' : ''}`);
+            if (doc.tours?.length) bits.push(`${doc.tours.length} tour${doc.tours.length > 1 ? 's' : ''}`);
+            if (!shouldAutoTour) {
+              this.onToast?.(`API KML rendered: "${doc.name}" (${bits.join(' · ') || 'ready'})`, 'ok');
+            }
+          } catch (err) {
+            this.onToast?.(`Incoming KML parse error: ${err.message}`, 'err');
+          }
+        };
+        ingestKml();
+        break;
+      }
+
+      case 'TIMELINE_CONTROL': {
+        const kmlPlayer = this.getKmlPlayer?.();
+        const tl = this.sync.state.kmlTimeline;
+        if (!tl?.active) {
+          this.onToast?.('No active KML timeline loaded on rig', 'warn');
+          return;
         }
+        const act = String(p.action || 'toggle').toLowerCase();
+        if (act === 'play') {
+          if (!tl.playing) kmlPlayer?.toggleTimelinePlay();
+          this.onToast?.('API Timeline → Playing', 'ok');
+        } else if (act === 'pause') {
+          if (tl.playing) kmlPlayer?.toggleTimelinePlay();
+          this.onToast?.('API Timeline → Paused', 'info');
+        } else if (act === 'toggle') {
+          const nextPlaying = !tl.playing;
+          kmlPlayer?.toggleTimelinePlay();
+          this.onToast?.(`API Timeline → ${nextPlaying ? 'Playing' : 'Paused'}`, nextPlaying ? 'ok' : 'info');
+        } else if (act === 'seek') {
+          let targetMs = Number(p.currentMs);
+          if (!Number.isFinite(targetMs) && Number.isFinite(Number(p.progress))) {
+            const frac = Math.max(0, Math.min(1, Number(p.progress)));
+            targetMs = tl.minMs + frac * (tl.maxMs - tl.minMs);
+          }
+          if (Number.isFinite(targetMs)) kmlPlayer?.seekTimeline(targetMs);
+        } else if (act === 'speed' && Number.isFinite(Number(p.speed))) {
+          kmlPlayer?.setTimelineSpeed(Number(p.speed));
+          this.onToast?.(`API Timeline speed → ${Number(p.speed)}×`, 'ok');
+        } else if (act === 'loop') {
+          if (p.loop === undefined || Boolean(p.loop) !== Boolean(tl.loop)) {
+            kmlPlayer?.toggleTimelineLoop();
+          }
+        }
+        break;
+      }
+
+      case 'TOUR_CONTROL': {
+        const kmlPlayer = this.getKmlPlayer?.();
+        const tour = this.sync.state.kmlTour;
+        const act = String(p.action || 'toggle').toLowerCase();
+        if (act === 'stop') {
+          kmlPlayer?.stopTour(false);
+          return;
+        }
+        if (!tour?.active) {
+          // If a loaded KML has a tour, start it on 'play'/'toggle'
+          if (act === 'play' || act === 'toggle') {
+            const docWithTour = (this.sync.state.kmlDocs || []).find((d) => d.visible && d.tours?.length);
+            if (docWithTour && kmlPlayer) {
+              kmlPlayer.startTour(docWithTour.id, docWithTour.tours[0].id);
+            } else {
+              this.onToast?.('No KML tour loaded on rig', 'warn');
+            }
+          }
+          return;
+        }
+        if (act === 'play' && !tour.playing) kmlPlayer?.toggleTourPlay();
+        else if (act === 'pause' && tour.playing) kmlPlayer?.toggleTourPlay();
+        else if (act === 'toggle') kmlPlayer?.toggleTourPlay();
+        else if (act === 'next') kmlPlayer?.stepTour(1);
+        else if (act === 'prev') kmlPlayer?.stepTour(-1);
         break;
       }
 
@@ -234,7 +337,13 @@ export class LgRigReceiver {
       }
 
       case 'CLEAN_VISUALIZATION': {
-        this.sync.updateState({ kmlDocs: [], selectedFeature: null });
+        this.sync.updateState({
+          kmlDocs: [],
+          selectedFeature: null,
+          kmlTimeline: null,
+          kmlTour: null,
+          kmlOverrides: null,
+        });
         this.onToast?.('API KML overlays cleared', 'ok');
         break;
       }
@@ -243,6 +352,9 @@ export class LgRigReceiver {
         const activePlanet = PLANETS[this.sync.state.planet || 'earth'] || PLANETS.earth;
         this.sync.updateState({
           kmlDocs: [],
+          kmlTimeline: null,
+          kmlTour: null,
+          kmlOverrides: null,
           rigLogo: null,
           rigBalloon: null,
           rigOrbit: { active: false, target: null },

@@ -109,9 +109,14 @@ curl -X POST ${directBase}/flyto \\
   -H "Content-Type: application/json"${ngrokCurlHdr} \\
   -d '{"latitude":35.6852,"longitude":139.7528,"elevation":4500,"tilt":64,"bearing":30}'
 
-# Push a KML file (multipart, drop-in lg-server compatible):
+# Push a KML/KMZ file (supports Timelines, <gx:Tour>, & 3D COLLADA):
 curl -X POST ${directBase}/send-kml${ngrokCurlHdr} \\
   -F "file=@tour.kml" -F "filename=tour"
+
+# Play or Pause an active KML Timeline from any LG Controller:
+curl -X POST ${directBase}/timeline \\
+  -H "Content-Type: application/json"${ngrokCurlHdr} \\
+  -d '{"action":"toggle"}'
 
 # Display an HTML Balloon on the rightmost screen (+1):
 curl -X POST ${directBase}/show-balloon \\

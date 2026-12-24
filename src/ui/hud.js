@@ -8,6 +8,7 @@ import {
 } from '../map/planetaryData.js';
 import { getSampleKmlsForPlanet } from '../kml/sampleKml.js';
 import { mapLibreZoomToRange } from '../kml/kmlParser.js';
+import { formatKmlTime } from '../kml/kmlPlayer.js';
 import { createAutoMarquee } from './marquee.js';
 import { searchLocalPlaces } from '../data/searchIndex.js';
 
@@ -254,6 +255,7 @@ export function initHud({
   feeds,
   camera,
   apiDialog,
+  kmlPlayer,
   isEmbedded,
   startHidden,
   onAddScreenTab,
@@ -727,7 +729,14 @@ export function initHud({
         onExportActiveKml?.();
         break;
       case 'clear-kml':
-        sync.updateState({ kmlDocs: [], selectedFeature: null });
+        kmlPlayer?.stopTour(true);
+        sync.updateState({
+          kmlDocs: [],
+          selectedFeature: null,
+          kmlTimeline: null,
+          kmlTour: null,
+          kmlOverrides: null,
+        });
         onToast?.('Cleared all KML overlays across tabs', 'ok');
         break;
       case 'set-planet':
@@ -812,8 +821,12 @@ export function initHud({
         onToast?.('Stopped Rig Orbit', 'ok');
         break;
       case 'api-clean-all':
+        kmlPlayer?.stopTour(true);
         sync.updateState({
           kmlDocs: [],
+          kmlTimeline: null,
+          kmlTour: null,
+          kmlOverrides: null,
           rigLogo: null,
           rigBalloon: null,
           rigOrbit: { active: false, target: null },
@@ -1683,7 +1696,101 @@ export function initHud({
     }
   });
 
-  // ---------- 6. Render Synced KML Documents & 360° Orbit Controls ----------
+  // ---------- 6. Floating KML Timeline & `<gx:Tour>` Playback Dock ----------
+  const tourPillEl = document.getElementById('kml-tour-pill');
+  const tourNameEl = document.getElementById('kml-tour-name');
+  const tourStepEl = document.getElementById('kml-tour-step');
+  const btnTourPrev = document.getElementById('btn-tour-prev');
+  const btnTourPlay = document.getElementById('btn-tour-play');
+  const btnTourPlayIcon = document.getElementById('btn-tour-play-icon');
+  const btnTourNext = document.getElementById('btn-tour-next');
+  const btnTourStop = document.getElementById('btn-tour-stop');
+
+  const tlPillEl = document.getElementById('kml-timeline-pill');
+  const btnTlPlay = document.getElementById('btn-tl-play');
+  const btnTlPlayIcon = document.getElementById('btn-tl-play-icon');
+  const tlReadoutEl = document.getElementById('kml-tl-readout');
+  const tlRangeEl = document.getElementById('kml-tl-range');
+  const btnTlSpeed = document.getElementById('btn-tl-speed');
+  const btnTlLoop = document.getElementById('btn-tl-loop');
+  const TL_SPEEDS = [0.5, 1, 2, 4, 8];
+  let isScrubbingTimeline = false;
+
+  btnTourPrev?.addEventListener('click', () => kmlPlayer?.stepTour(-1));
+  btnTourPlay?.addEventListener('click', () => kmlPlayer?.toggleTourPlay());
+  btnTourNext?.addEventListener('click', () => kmlPlayer?.stepTour(1));
+  btnTourStop?.addEventListener('click', () => kmlPlayer?.stopTour(false));
+
+  btnTlPlay?.addEventListener('click', () => kmlPlayer?.toggleTimelinePlay());
+  btnTlLoop?.addEventListener('click', () => kmlPlayer?.toggleTimelineLoop());
+  btnTlSpeed?.addEventListener('click', () => {
+    const cur = sync.state.kmlTimeline?.speed || 1;
+    const idx = TL_SPEEDS.findIndex((s) => Math.abs(s - cur) < 0.05);
+    const next = TL_SPEEDS[(idx + 1) % TL_SPEEDS.length];
+    kmlPlayer?.setTimelineSpeed(next);
+  });
+
+  tlRangeEl?.addEventListener('pointerdown', () => {
+    isScrubbingTimeline = true;
+  });
+  window.addEventListener('pointerup', () => {
+    isScrubbingTimeline = false;
+  });
+  tlRangeEl?.addEventListener('input', () => {
+    const tl = sync.state.kmlTimeline;
+    if (!tl?.active) return;
+    const frac = Math.max(0, Math.min(1, Number(tlRangeEl.value) / 1000));
+    const targetMs = tl.minMs + frac * (tl.maxMs - tl.minMs);
+    updateM3SliderVisual(tlRangeEl);
+    if (tlReadoutEl) tlReadoutEl.textContent = formatKmlTime(targetMs, tl.maxMs - tl.minMs);
+    kmlPlayer?.seekTimeline(targetMs);
+  });
+
+  function refreshKmlTimelineTick() {
+    const tl = sync.state.kmlTimeline;
+    if (!tlPillEl || !tl?.active) return;
+    const span = Math.max(1, tl.maxMs - tl.minMs);
+    const frac = Math.max(0, Math.min(1, (tl.currentMs - tl.minMs) / span));
+    if (tlRangeEl && !isScrubbingTimeline) {
+      tlRangeEl.value = String(Math.round(frac * 1000));
+      updateM3SliderVisual(tlRangeEl);
+    }
+    if (tlReadoutEl) {
+      tlReadoutEl.textContent = formatKmlTime(tl.currentMs, span);
+    }
+  }
+
+  function refreshKmlPlayback() {
+    const tour = sync.state.kmlTour;
+    if (tourPillEl) {
+      const showTour = Boolean(tour?.active);
+      tourPillEl.hidden = !showTour;
+      if (showTour) {
+        if (tourNameEl) tourNameEl.textContent = tour.tourName || 'KML Tour';
+        if (tourStepEl) {
+          const stepNum = Math.min(tour.totalSteps || 1, (tour.stepIndex || 0) + 1);
+          tourStepEl.textContent = `Step ${stepNum}/${tour.totalSteps || 1} · ${tour.stepLabel || ''}`;
+        }
+        if (btnTourPlayIcon) btnTourPlayIcon.textContent = tour.playing ? 'pause' : 'play_arrow';
+        btnTourPlay?.classList.toggle('active', Boolean(tour.playing));
+      }
+    }
+
+    const tl = sync.state.kmlTimeline;
+    if (tlPillEl) {
+      const showTl = Boolean(tl?.active);
+      tlPillEl.hidden = !showTl;
+      if (showTl) {
+        if (btnTlPlayIcon) btnTlPlayIcon.textContent = tl.playing ? 'pause' : 'play_arrow';
+        btnTlPlay?.classList.toggle('active', Boolean(tl.playing));
+        if (btnTlSpeed) btnTlSpeed.textContent = `${tl.speed || 1}×`;
+        btnTlLoop?.classList.toggle('active', Boolean(tl.loop));
+        refreshKmlTimelineTick();
+      }
+    }
+  }
+
+  // ---------- 7. Render Synced KML Documents & 360° Orbit Controls ----------
   function refreshKmlOrbitBar() {
     if (!kmlOrbitBarEl) return;
     const orbit = sync.state.rigOrbit;
@@ -1749,16 +1856,39 @@ export function initHud({
     }
 
     const activeOrbitId = sync.state.rigOrbit?.active ? sync.state.rigOrbit.sourceId : null;
+    const activeTour = sync.state.kmlTour;
 
     kmlListEl.innerHTML = docs
       .map((doc) => {
         const isDocOrbiting = activeOrbitId === doc.id;
+        const primaryTour = doc.tours?.[0] || null;
+        const isDocTouring = Boolean(activeTour?.active && activeTour.docId === doc.id);
+        const badges = [];
+        if (doc.timeRange) badges.push('<span class="kml-badge time">TIMELINE</span>');
+        if (doc.tours?.length) badges.push('<span class="kml-badge tour">TOUR</span>');
+        if (doc.models?.length || doc.tracks?.some((t) => t.model)) {
+          badges.push('<span class="kml-badge model">3D MODEL</span>');
+        }
+        if (doc.tracks?.length) badges.push('<span class="kml-badge track">TRACK</span>');
+        if (doc.groundOverlays?.length) badges.push('<span class="kml-badge overlay">OVERLAY</span>');
+
+        const metaParts = [];
+        const fCount = doc.geojson?.features?.length || 0;
+        const mCount = doc.models?.length || 0;
+        const trCount = doc.tracks?.length || 0;
+        const tCount = doc.tours?.length || 0;
+        if (fCount) metaParts.push(`${fCount} feature${fCount > 1 ? 's' : ''}`);
+        if (mCount) metaParts.push(`${mCount} 3D model${mCount > 1 ? 's' : ''}`);
+        if (trCount) metaParts.push(`${trCount} track${trCount > 1 ? 's' : ''}`);
+        if (tCount) metaParts.push(`${tCount} tour${tCount > 1 ? 's' : ''}`);
+        metaParts.push('synced');
+
         return `
         <div class="kml-doc-card" data-doc-id="${doc.id}">
           <div class="kml-doc-head">
             <div style="min-width:0;">
               <div class="kml-doc-name">${escapeHtml(doc.name)}</div>
-              <div class="kml-doc-meta">${doc.geojson?.features?.length || 0} features · synced across tabs</div>
+              <div class="kml-doc-meta">${metaParts.join(' · ')}</div>
             </div>
             <div class="kml-doc-actions">
               <button type="button" class="icon-btn" data-kml-act="toggle" title="${doc.visible ? 'Hide' : 'Show'}">
@@ -1769,7 +1899,16 @@ export function initHud({
               </button>
             </div>
           </div>
+          ${badges.length ? `<div class="kml-badges">${badges.join('')}</div>` : ''}
           <div class="kml-doc-toolbar">
+            ${
+              primaryTour
+                ? `<button type="button" class="m3-chip-btn kml-tour-btn${isDocTouring ? ' active' : ''}" data-kml-act="tour" data-tour-id="${escapeHtml(primaryTour.id)}" title="${isDocTouring ? 'Stop KML Tour Playlist' : `Play ${escapeHtml(primaryTour.name)} (${primaryTour.totalDurationSec}s)`}">
+                    <span class="ms ms-sm">${isDocTouring ? 'stop_circle' : 'play_circle'}</span>
+                    ${isDocTouring ? 'Stop Tour' : `Play Tour (${primaryTour.totalDurationSec}s)`}
+                  </button>`
+                : ''
+            }
             <button type="button" class="m3-chip-btn" data-kml-act="fly" title="Fly to KML bounds">
               <span class="ms ms-sm">flight_takeoff</span> Fly To
             </button>
@@ -1785,10 +1924,16 @@ export function initHud({
                     .map((pm, i) => {
                       const pmSourceId = `${doc.id}:pm:${i}`;
                       const isPmOrbiting = activeOrbitId === pmSourceId;
+                      const markerHtml =
+                        pm.geomType === '3D Model' || pm.geomType === 'Model'
+                          ? `<span class="ms ms-sm kml-pm-icon" style="color:${pm.color || '#6ee7b7'}" aria-hidden="true">view_in_ar</span>`
+                          : pm.geomType === '3D Track' || pm.geomType === 'Track'
+                          ? `<span class="ms ms-sm kml-pm-icon" style="color:${pm.color || '#38bdf8'}" aria-hidden="true">timeline</span>`
+                          : `<span class="kml-pm-dot" style="background:${pm.color || '#fbbc04'}"></span>`;
                       return `
                     <div class="kml-pm-item">
                       <button type="button" class="kml-pm-row" data-pm-idx="${i}">
-                        <span class="kml-pm-dot" style="background:${pm.color || '#fbbc04'}"></span>
+                        ${markerHtml}
                         <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pm.name)}</span>
                       </button>
                       <button type="button" class="kml-pm-orbit-btn${isPmOrbiting ? ' active' : ''}" data-pm-orbit-idx="${i}" title="${isPmOrbiting ? 'Stop 360° Orbit' : `360° Orbit around ${escapeHtml(pm.name)}`}">
@@ -1820,11 +1965,21 @@ export function initHud({
       if (act === 'toggle') {
         const next = docs.map((d) => (d.id === docId ? { ...d, visible: !d.visible } : d));
         sync.updateState({ kmlDocs: next });
+      } else if (act === 'tour') {
+        const tourId = actBtn.dataset.tourId;
+        if (sync.state.kmlTour?.active && sync.state.kmlTour.docId === docId) {
+          kmlPlayer?.stopTour(false);
+        } else {
+          kmlPlayer?.startTour(docId, tourId);
+        }
       } else if (act === 'fly' && docLookAt) {
         sync.broadcastFlyTo(docLookAt);
       } else if (act === 'orbit') {
         onOrbitKml?.({ label: doc.name, sourceId: doc.id, lookAt: docLookAt });
       } else if (act === 'delete') {
+        if (sync.state.kmlTour?.active && sync.state.kmlTour.docId === docId) {
+          kmlPlayer?.stopTour(true);
+        }
         const remainingDocs = docs.filter((d) => d.id !== docId);
         const stopIfDeleting =
           sync.state.rigOrbit?.active &&
@@ -1946,6 +2101,7 @@ export function initHud({
     if (vig) vig.style.opacity = st.fx.vignette ? '1' : '0';
 
     refreshKmlList();
+    refreshKmlPlayback();
     refreshFeeds();
     refreshCoords(st.camera);
   }
@@ -1993,7 +2149,10 @@ export function initHud({
         if (st.layers.planetaryGrid) parts.push('30° Grid');
         parts.push(pMeta.telemetrySource);
       }
-      if (st.rigOrbit?.active) {
+      if (st.kmlTour?.active) {
+        const stepNum = Math.min(st.kmlTour.totalSteps || 1, (st.kmlTour.stepIndex || 0) + 1);
+        parts.unshift(`Tour: ${st.kmlTour.tourName} (${stepNum}/${st.kmlTour.totalSteps || 1})`);
+      } else if (st.rigOrbit?.active) {
         parts.unshift(`360° Orbit: ${st.rigOrbit.label || 'Active'}`);
       }
       const kmlCount = st.kmlDocs?.length || 0;
@@ -2075,6 +2234,8 @@ export function initHud({
 
   return {
     refreshUi,
+    refreshKmlPlayback,
+    refreshKmlTimelineTick,
     refreshFeeds,
     refreshPeers,
     refreshTransportStatus,

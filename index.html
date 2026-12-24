@@ -461,7 +461,7 @@
             <div class="kml-dropzone" id="kml-dropzone">
               <span class="ms">upload_file</span>
               <div class="kml-dropzone-title">Add KML, KMZ, or GeoJSON</div>
-              <div class="kml-dropzone-sub">Click or drop anywhere · auto-syncs to all tabs</div>
+              <div class="kml-dropzone-sub">Timelines · Tours · 3D COLLADA (.dae) · auto-syncs to all tabs</div>
             </div>
 
             <div class="section-label"><span>Quick Sample KMLs</span></div>
@@ -517,6 +517,48 @@
           </button>
           <button class="m3-fab-icon" id="fab-reset-orbit" title="Whole Earth (R)">
             <span class="ms" id="fab-reset-icon">public</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- FLOATING MATERIAL 3 KML TIMELINE & TOUR PLAYBACK DOCK (Auto-appears only when active) -->
+      <div id="kml-playback-dock" aria-label="KML Timeline and Tour Controls">
+        <div class="kml-tour-pill" id="kml-tour-pill" hidden>
+          <span class="ms ms-sm kml-dock-icon" aria-hidden="true">movie</span>
+          <div class="kml-tour-info">
+            <span class="kml-tour-name" id="kml-tour-name">KML Tour</span>
+            <span class="kml-tour-step" id="kml-tour-step">Step 1/1</span>
+          </div>
+          <div class="kml-dock-btns">
+            <button type="button" class="kml-dock-icon-btn" id="btn-tour-prev" title="Previous playlist step">
+              <span class="ms ms-sm">skip_previous</span>
+            </button>
+            <button type="button" class="kml-dock-play-btn" id="btn-tour-play" title="Play / Pause tour">
+              <span class="ms ms-sm" id="btn-tour-play-icon">pause</span>
+            </button>
+            <button type="button" class="kml-dock-icon-btn" id="btn-tour-next" title="Next playlist step">
+              <span class="ms ms-sm">skip_next</span>
+            </button>
+            <button type="button" class="kml-dock-icon-btn danger" id="btn-tour-stop" title="Stop tour">
+              <span class="ms ms-sm">stop</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="kml-timeline-pill" id="kml-timeline-pill" hidden>
+          <button type="button" class="kml-dock-play-btn" id="btn-tl-play" title="Play / Pause KML timeline">
+            <span class="ms ms-sm" id="btn-tl-play-icon">pause</span>
+          </button>
+          <span class="kml-tl-readout" id="kml-tl-readout">00:00:00 UTC</span>
+          <div class="m3-slider kml-tl-slider" data-slider-for="kml-tl-range" id="kml-tl-slider" style="--val: 0%;">
+            <div class="m3-slider-track-active"></div>
+            <div class="m3-slider-handle"></div>
+            <div class="m3-slider-track-inactive"><span class="m3-slider-stop"></span></div>
+            <input type="range" id="kml-tl-range" min="0" max="1000" step="1" value="0" aria-label="KML Timeline Scrubber" />
+          </div>
+          <button type="button" class="kml-dock-chip" id="btn-tl-speed" title="Cycle timeline playback speed">1×</button>
+          <button type="button" class="kml-dock-icon-btn active" id="btn-tl-loop" title="Toggle timeline loop">
+            <span class="ms ms-sm">repeat</span>
           </button>
         </div>
       </div>

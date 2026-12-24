@@ -85,7 +85,14 @@ export function createLgWebRigController() {
       return `${Number(p.latitude).toFixed(3)}°, ${Number(p.longitude).toFixed(3)}° · range ${Math.round(p.elevation || 0)}m · tilt ${Math.round(p.tilt || 0)}°`;
     }
     if (action === 'SEND_KML') {
-      return `${p.filename || 'upload.kml'} (${(p.kml || '').length} bytes)`;
+      const sz = p.kmzBase64 ? `${Math.round((p.kmzBase64.length * 3) / 4)}B KMZ` : `${(p.kml || '').length} bytes`;
+      return `${p.filename || 'upload.kml'} (${sz})`;
+    }
+    if (action === 'TIMELINE_CONTROL') {
+      return `Timeline → ${String(p.action || 'toggle').toUpperCase()}${p.speed ? ` (${p.speed}×)` : ''}`;
+    }
+    if (action === 'TOUR_CONTROL') {
+      return `Tour → ${String(p.action || 'toggle').toUpperCase()}`;
     }
     if (action === 'SHOW_BALLOON') return p.title || 'KML HTML Balloon → Right Screen';
     if (action === 'SHOW_LOGO') return p.title || 'KML ScreenOverlay Logo → Left Screen';
@@ -183,35 +190,50 @@ export function createLgWebRigController() {
 
   function parseMultipart(buffer, contentType) {
     const m = contentType.match(/boundary=(?:"([^"]+)"|([^\s;]+))/i);
-    if (!m) return { fields: {}, fileText: '', fileName: '' };
-    const boundary = `--${m[1] || m[2]}`;
-    const raw = buffer.toString('utf8');
-    const parts = raw.split(boundary).slice(1, -1);
+    if (!m) return { fields: {}, fileText: '', fileName: '', fileBase64: '' };
+    const boundaryBuf = Buffer.from(`--${m[1] || m[2]}`);
+    const sepBuf = Buffer.from('\r\n\r\n');
 
     const fields = {};
     let fileText = '';
     let fileName = '';
+    let fileBase64 = '';
 
-    for (const part of parts) {
-      const sep = part.indexOf('\r\n\r\n');
-      if (sep === -1) continue;
-      const headerStr = part.slice(0, sep);
-      const body = part.slice(sep + 4).replace(/\r\n$/, '');
+    let pos = buffer.indexOf(boundaryBuf);
+    while (pos !== -1) {
+      const start = pos + boundaryBuf.length;
+      if (buffer.subarray(start, start + 2).toString('utf8') === '--') break;
+      const nextPos = buffer.indexOf(boundaryBuf, start);
+      if (nextPos === -1) break;
 
-      const nameMatch = headerStr.match(/name="([^"]+)"/i);
-      if (!nameMatch) continue;
-      const fieldName = nameMatch[1];
-      const fnMatch = headerStr.match(/filename="([^"]+)"/i);
-
-      if (fnMatch) {
-        fileName = fnMatch[1];
-        fileText = body;
-      } else {
-        fields[fieldName] = body.trim();
+      const partBuf = buffer.subarray(start, nextPos);
+      const sepIdx = partBuf.indexOf(sepBuf);
+      if (sepIdx !== -1) {
+        const headerStr = partBuf.subarray(0, sepIdx).toString('utf8');
+        let bodyBuf = partBuf.subarray(sepIdx + 4);
+        if (bodyBuf.length >= 2 && bodyBuf[bodyBuf.length - 2] === 13 && bodyBuf[bodyBuf.length - 1] === 10) {
+          bodyBuf = bodyBuf.subarray(0, bodyBuf.length - 2);
+        }
+        const nameMatch = headerStr.match(/name="([^"]+)"/i);
+        if (nameMatch) {
+          const fieldName = nameMatch[1];
+          const fnMatch = headerStr.match(/filename="([^"]+)"/i);
+          if (fnMatch) {
+            fileName = fnMatch[1];
+            if (fileName.toLowerCase().endsWith('.kmz')) {
+              fileBase64 = bodyBuf.toString('base64');
+            } else {
+              fileText = bodyBuf.toString('utf8');
+            }
+          } else {
+            fields[fieldName] = bodyBuf.toString('utf8').trim();
+          }
+        }
       }
+      pos = nextPos;
     }
 
-    return { fields, fileText, fileName };
+    return { fields, fileText, fileName, fileBase64 };
   }
 
   async function parseRequestPayload(req) {
@@ -356,23 +378,70 @@ export function createLgWebRigController() {
         }
 
         case 'send-kml': {
+          const kmzBase64 = body.fileBase64 || body.kmzBase64 || '';
           const kml = body.fileText || body.kml || body.rawText || '';
-          const filename =
-            body.fields?.filename || body.filename || body.fileName || 'incoming.kml';
-          if (!kml.trim()) {
+          const rawFn =
+            body.fields?.filename || body.filename || body.fileName || (kmzBase64 ? 'incoming.kmz' : 'incoming.kml');
+          if (!kmzBase64 && !kml.trim()) {
             sendJson(res, 400, {
               success: false,
-              message: 'Missing KML payload (multipart `file` or JSON `{ kml, filename }`)',
+              message: 'Missing KML/KMZ payload (multipart `file` or JSON `{ kml, filename }` / `{ kmzBase64, filename }`)',
             });
             return true;
           }
-          const { delivered } = dispatchLgCommand(
-            pathname,
-            'SEND_KML',
-            { kml, filename: filename.endsWith('.kml') ? filename : `${filename}.kml` },
-            channel
-          );
-          return ok(`KML "${filename}" rendered on LGWeb rig`, { filename, screens: delivered });
+          const isKmz = Boolean(kmzBase64) || rawFn.toLowerCase().endsWith('.kmz');
+          const filename = /\.(kml|kmz|xml)$/i.test(rawFn) ? rawFn : `${rawFn}.${isKmz ? 'kmz' : 'kml'}`;
+          const payload = {
+            kml,
+            kmzBase64: kmzBase64 || undefined,
+            assets: body.assets && typeof body.assets === 'object' ? body.assets : undefined,
+            autoPlayTour: body.autoPlayTour !== undefined ? Boolean(body.autoPlayTour) : undefined,
+            replace: body.replace !== undefined ? Boolean(body.replace) : undefined,
+            filename,
+          };
+          const { delivered } = dispatchLgCommand(pathname, 'SEND_KML', payload, channel);
+          return ok(`KML "${filename}" rendered on LG Earth rig`, { filename, screens: delivered });
+        }
+
+        case 'timeline':
+        case 'timeline/play':
+        case 'timeline/pause':
+        case 'timeline/toggle': {
+          const sub = endpoint.includes('/') ? endpoint.split('/')[1] : '';
+          const action = String(sub || body.action || 'toggle').toLowerCase();
+          if (!['play', 'pause', 'toggle', 'seek', 'speed', 'loop'].includes(action)) {
+            sendJson(res, 400, {
+              success: false,
+              message: 'timeline action must be play, pause, toggle, seek, speed, or loop',
+            });
+            return true;
+          }
+          const payload = {
+            action,
+            ...(body.currentMs !== undefined ? { currentMs: Number(body.currentMs) } : {}),
+            ...(body.progress !== undefined ? { progress: Number(body.progress) } : {}),
+            ...(body.speed !== undefined ? { speed: Number(body.speed) } : {}),
+            ...(body.loop !== undefined ? { loop: Boolean(body.loop) } : {}),
+          };
+          const { delivered } = dispatchLgCommand(pathname, 'TIMELINE_CONTROL', payload, channel);
+          return ok(`Timeline ${action} executed on LG Earth rig`, { ...payload, screens: delivered });
+        }
+
+        case 'tour':
+        case 'tour/play':
+        case 'tour/pause':
+        case 'tour/stop': {
+          const sub = endpoint.includes('/') ? endpoint.split('/')[1] : '';
+          const action = String(sub || body.action || 'toggle').toLowerCase();
+          if (!['play', 'pause', 'toggle', 'stop', 'next', 'prev'].includes(action)) {
+            sendJson(res, 400, {
+              success: false,
+              message: 'tour action must be play, pause, toggle, stop, next, or prev',
+            });
+            return true;
+          }
+          const { delivered } = dispatchLgCommand(pathname, 'TOUR_CONTROL', { action }, channel);
+          return ok(`Tour ${action} executed on LG Earth rig`, { action, screens: delivered });
         }
 
         case 'build-orbit': {
